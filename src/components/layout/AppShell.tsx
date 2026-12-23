@@ -19,6 +19,7 @@ export interface AppShellProps {
   notifications: NotificationItem[];
   onMarkAllRead: () => void;
   onNotificationClick: (item: NotificationItem) => void;
+  pendingRequestsCount?: number;
   children: ReactNode;
 }
 
@@ -34,6 +35,7 @@ export function AppShell({
   notifications,
   onMarkAllRead,
   onNotificationClick,
+  pendingRequestsCount = 0,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -49,6 +51,7 @@ export function AppShell({
         onCloseMobile={() => setMobileOpen(false)}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((prev) => !prev)}
+        pendingRequestsCount={pendingRequestsCount}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

@@ -51,6 +51,7 @@ export function HistorialView({ entries }: HistorialViewProps) {
         e.target.toLowerCase().includes(q) ||
         e.previousValue.toLowerCase().includes(q) ||
         e.newValue.toLowerCase().includes(q) ||
+        (e.approvedBy ?? '').toLowerCase().includes(q) ||
         e.date.toLowerCase().includes(q);
       return matchArea && matchQuery;
     });
@@ -94,7 +95,7 @@ export function HistorialView({ entries }: HistorialViewProps) {
       key: 'previousValue',
       header: 'Valor anterior',
       render: (r) => (
-        <div className="max-w-[260px] whitespace-normal text-xs leading-relaxed text-slate-600">
+        <div className="max-w-[240px] whitespace-normal text-xs leading-relaxed text-slate-600">
           {r.previousValue}
         </div>
       ),
@@ -103,8 +104,21 @@ export function HistorialView({ entries }: HistorialViewProps) {
       key: 'newValue',
       header: 'Valor nuevo',
       render: (r) => (
-        <div className="max-w-[260px] whitespace-normal text-xs font-medium leading-relaxed text-slate-900">
+        <div className="max-w-[240px] whitespace-normal text-xs font-medium leading-relaxed text-slate-900">
           {r.newValue}
+        </div>
+      ),
+    },
+    {
+      key: 'approvedBy',
+      header: 'Aprobado por',
+      render: (r) => (
+        <div className="min-w-[130px] text-xs text-slate-700">
+          {r.approvedBy ? (
+            <span className="font-medium text-slate-900">{r.approvedBy}</span>
+          ) : (
+            <span className="text-slate-400">—</span>
+          )}
         </div>
       ),
     },
@@ -115,7 +129,7 @@ export function HistorialView({ entries }: HistorialViewProps) {
       <PageHeader
         meta="Auditoría · Solo Administración y Gerencia"
         title="Historial"
-        description="Registro cronológico de cambios en ventas, inventario, clientes y proveedores con fecha, hora, usuario o rol, acción, valor anterior y valor nuevo."
+        description="Registro cronológico de cambios en ventas, inventario, clientes y proveedores con fecha, hora, usuario o rol, acción, valor anterior, valor nuevo y quién aprobó."
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">

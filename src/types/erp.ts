@@ -4,6 +4,7 @@ export type ModuleId =
   | 'catalogo'
   | 'compras'
   | 'ventas'
+  | 'solicitudes'
   | 'clientes'
   | 'proveedores'
   | 'finanzas'
@@ -336,6 +337,30 @@ export interface RolePermissionRow {
   ventas: 'Total' | 'Lectura' | 'Sin acceso';
 }
 
+export interface SaleChangeRequest {
+  id: string;
+  saleId: string;
+  saleCode: string;
+  type: 'edit' | 'cancel';
+  requestedBy: string;
+  requestedByRole: UserRole;
+  requestedAt: string;
+  reason: string;
+  status: 'Pendiente' | 'Aprobada' | 'Rechazada';
+  proposedBookId?: string;
+  proposedBookTitle?: string;
+  proposedItemsCount?: number;
+  proposedPaymentMethod?: string;
+  proposedUnitPrice?: number;
+  proposedTotal?: number;
+  previousSummary: string;
+  proposedSummary: string;
+  reviewedBy?: string;
+  reviewedByRoleLabel?: string;
+  reviewedAt?: string;
+  rejectionReason?: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   date: string;
@@ -346,4 +371,5 @@ export interface AuditLogEntry {
   target: string;
   previousValue: string;
   newValue: string;
+  approvedBy?: string;
 }

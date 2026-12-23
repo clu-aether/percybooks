@@ -3,13 +3,16 @@ import type { FormEvent } from 'react';
 import {
   AlertCircle,
   Ban,
+  Check,
   CheckCircle2,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { ROLES } from '../../config/navigation';
 import {
   formatCurrency,
   formatDateLabel,
@@ -22,7 +25,15 @@ import {
   canModifyRecord,
   getRemainingEditMinutes,
 } from '../../lib/editWindow';
-import type { Book, Customer, PurchaseOrder, SalesOrder, Supplier, UserRole } from '../../types/erp';
+import type {
+  Book,
+  Customer,
+  PurchaseOrder,
+  SaleChangeRequest,
+  SalesOrder,
+  Supplier,
+  UserRole,
+} from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { FilterBar } from '../../components/ui/FilterBar';
@@ -30,6 +41,9 @@ import { DataTable } from '../../components/ui/DataTable';
 import type { ColumnDef } from '../../components/ui/DataTable';
 import { StatusText, getStatusTone } from '../../components/ui/StatusText';
 import { SlideOverForm } from '../../components/ui/SlideOverForm';
+import { SaleConfirmModal } from '../../components/ui/SaleConfirmModal';
+import type { SaleConfirmSummary } from '../../components/ui/SaleConfirmModal';
+import { RejectRequestModal, SaleRequestModal } from './SaleRequestModals';
 
 function todayLabel(): string {
   return formatDateLabel();
@@ -1120,6 +1134,7 @@ export interface VentasViewProps {
   nowMs?: number;
   books: Book[];
   salesOrders: SalesOrder[];
+  saleRequests: SaleChangeRequest[];
   onRegisterSale: (payload: {
     bookId: string;
     quantity: number;
@@ -1133,11 +1148,21 @@ export interface VentasViewProps {
     time?: string;
   }) => { ok: boolean; error?: string; orderCode?: string; remainingStock?: number };
   onAddManualSale: (order: SalesOrder) => void;
-  onUpdateSale: (order: SalesOrder) => { ok: boolean; error?: string };
+  onUpdateSale: (order: SalesOrder, reason?: string) => { ok: boolean; error?: string };
   onCancelSale: (
     id: string,
     reason: string
   ) => { ok: boolean; error?: string; restoredUnits?: number; bookTitle?: string };
+  onCreateSaleRequest: (payload: {
+    saleId: string;
+    type: 'edit' | 'cancel';
+    reason: string;
+    proposedBookId?: string;
+    proposedItemsCount?: number;
+    proposedPaymentMethod?: string;
+  }) => { ok: boolean; error?: string };
+  onApproveSaleRequest: (requestId: string) => { ok: boolean; error?: string };
+  onRejectSaleRequest: (requestId: string, reason: string) => { ok: boolean; error?: string };
 }
 
 interface SaleFormState {
@@ -1159,19 +1184,46 @@ export function VentasView({
   nowMs = Date.now(),
   books,
   salesOrders,
+  saleRequests,
   onRegisterSale,
-  onAddManualSale,
   onUpdateSale,
   onCancelSale,
+  onCreateSaleRequest,
+  onApproveSaleRequest,
+  onRejectSaleRequest,
 }: VentasViewProps) {
-  const canModifySale = (sale: SalesOrder) =>
-    sale.status !== 'Anulada' && canModifyRecord(activeRole, sale.createdAt, nowMs);
+  const isApprover = activeRole === 'admin' || activeRole === 'gerencia';
+  const currentUserName = ROLES[activeRole].userName;
+  const isOwnSale = (sale: SalesOrder) => sale.seller === currentUserName;
+  const hasPendingRequest = (saleId: string) =>
+    saleRequests.some((r) => r.saleId === saleId && r.status === 'Pendiente');
+
+  const canDirectEditSale = (sale: SalesOrder) => {
+    if (sale.status === 'Anulada') return false;
+    if (isApprover) return true;
+    return isOwnSale(sale) && canModifyRecord(activeRole, sale.createdAt, nowMs);
+  };
+  const canRequestChangeOnSale = (sale: SalesOrder) => {
+    if (sale.status === 'Anulada' || hasPendingRequest(sale.id)) return false;
+    return isOwnSale(sale);
+  };
+
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('Todos');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingSale, setEditingSale] = useState<SalesOrder | null>(null);
+  const [editReason, setEditReason] = useState('');
   const [selectedSale, setSelectedSale] = useState<SalesOrder | null>(null);
   const [pendingCancel, setPendingCancel] = useState<SalesOrder | null>(null);
+  const [requestModal, setRequestModal] = useState<{
+    sale: SalesOrder;
+    mode: 'edit' | 'cancel';
+  } | null>(null);
+  const [rejectingRequest, setRejectingRequest] = useState<SaleChangeRequest | null>(null);
+  const [pendingSaleConfirm, setPendingSaleConfirm] = useState<{
+    payload: Parameters<VentasViewProps['onRegisterSale']>[0];
+    summary: SaleConfirmSummary;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [formError, setFormError] = useState('');
 
@@ -1269,12 +1321,17 @@ export function VentasView({
 
   const openEdit = (sale: SalesOrder) => {
     if (sale.status === 'Anulada') return;
+    if (!isApprover && !isOwnSale(sale)) {
+      setFeedback({ type: 'error', message: 'Solo puedes editar tus propias ventas.' });
+      return;
+    }
     if (!canModifyRecord(activeRole, sale.createdAt, Date.now())) {
       setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
       return;
     }
     setSelectedSale(null);
     setEditingSale(sale);
+    setEditReason('');
     setFormError('');
     const linkedBook = sale.bookId ? books.find((b) => b.id === sale.bookId) : null;
     setBookQuery(linkedBook ? linkedBook.title : '');
@@ -1337,26 +1394,46 @@ export function VentasView({
     const computedTotal = Number((qty * effectiveUnitPrice).toFixed(2));
 
     if (editingSale) {
+      if (!isApprover && !isOwnSale(editingSale)) {
+        setFormError('Solo puedes editar tus propias ventas.');
+        return;
+      }
       if (!canModifyRecord(activeRole, editingSale.createdAt, Date.now())) {
         setFormError(EDIT_WINDOW_EXPIRED_MESSAGE);
         return;
       }
-      const result = onUpdateSale({
-        ...editingSale,
-        bookId: selectedBook.id,
-        bookTitle: isSameOriginalBook ? editingSale.bookTitle ?? selectedBook.title : selectedBook.title,
-        unitPrice: effectiveUnitPrice,
-        customer,
-        dni,
-        channel: form.channel,
-        paymentMethod: form.paymentMethod,
-        date: form.date.trim() || editingSale.date,
-        time: form.time.trim() || editingSale.time || formatTimeLabel(),
-        itemsCount: qty,
-        total: computedTotal,
-        status: form.status,
-        notes: form.notes.trim() || undefined,
-      });
+      if (activeRole === 'ventas' && !editReason.trim()) {
+        setFormError('Debes indicar el motivo de la edición.');
+        return;
+      }
+      const nextPayload: SalesOrder =
+        activeRole === 'ventas'
+          ? {
+              ...editingSale,
+              customer,
+              dni,
+              notes: form.notes.trim() || undefined,
+            }
+          : {
+              ...editingSale,
+              bookId: selectedBook.id,
+              bookTitle: isSameOriginalBook
+                ? editingSale.bookTitle ?? selectedBook.title
+                : selectedBook.title,
+              unitPrice: effectiveUnitPrice,
+              customer,
+              dni,
+              channel: form.channel,
+              paymentMethod: form.paymentMethod,
+              date: form.date.trim() || editingSale.date,
+              time: form.time.trim() || editingSale.time || formatTimeLabel(),
+              itemsCount: qty,
+              total: computedTotal,
+              status: form.status,
+              notes: form.notes.trim() || undefined,
+            };
+
+      const result = onUpdateSale(nextPayload, editReason.trim() || undefined);
       if (!result.ok) {
         setFormError(result.error ?? 'No se pudo actualizar la venta.');
         return;
@@ -1364,10 +1441,18 @@ export function VentasView({
       setFeedback({ type: 'success', message: `Venta ${editingSale.code} actualizada.` });
       setDrawerOpen(false);
       setEditingSale(null);
+      setEditReason('');
       return;
     }
 
-    const result = onRegisterSale({
+    if (qty > selectedBook.stock) {
+      setFormError(
+        `No se puede registrar la venta porque el stock no coincide con la cantidad vendida (stock disponible: ${selectedBook.stock} u., cantidad ingresada: ${qty} u.).`
+      );
+      return;
+    }
+
+    const payload: Parameters<VentasViewProps['onRegisterSale']>[0] = {
       bookId: selectedBook.id,
       quantity: qty,
       customer,
@@ -1378,21 +1463,51 @@ export function VentasView({
       notes: form.notes.trim() || undefined,
       date: form.date.trim() || undefined,
       time: form.time.trim() || undefined,
+    };
+
+    setPendingSaleConfirm({
+      payload,
+      summary: {
+        bookTitle: selectedBook.title,
+        unitPrice: selectedBook.price,
+        quantity: qty,
+        currentStock: selectedBook.stock,
+        customer,
+        dni,
+        channel: form.channel,
+        paymentMethod: form.paymentMethod,
+        date: form.date.trim() || todayLabel(),
+        time: form.time.trim() || formatTimeLabel(),
+        notes: form.notes.trim() || undefined,
+      },
     });
+  };
+
+  const handleConfirmNewSale = () => {
+    if (!pendingSaleConfirm) return;
+    const { payload, summary } = pendingSaleConfirm;
+    const result = onRegisterSale(payload);
+    setPendingSaleConfirm(null);
     if (!result.ok) {
       setFormError(result.error ?? 'No se pudo registrar la venta.');
       return;
     }
     setFeedback({
       type: 'success',
-      message: `Venta ${result.orderCode} registrada para "${selectedBook.title}" (${result.remainingStock} u. restantes).`,
+      message: `Venta ${result.orderCode} registrada para "${summary.bookTitle}" (${result.remainingStock} u. restantes).`,
     });
-
     setDrawerOpen(false);
   };
 
   const confirmCancelSale = (reason: string): { ok: boolean; error?: string } => {
     if (!pendingCancel) return { ok: false, error: 'No hay venta seleccionada.' };
+    if (!isApprover) {
+      return {
+        ok: false,
+        error:
+          'El rol Ventas no puede anular ventas directamente. Envía una solicitud de aprobación a Administración o Gerencia.',
+      };
+    }
     if (!canModifyRecord(activeRole, pendingCancel.createdAt, Date.now())) {
       return { ok: false, error: EDIT_WINDOW_EXPIRED_MESSAGE };
     }
@@ -1411,6 +1526,45 @@ export function VentasView({
     });
     setPendingCancel(null);
     return { ok: true };
+  };
+
+  const handleRequestSubmit = (payload: Parameters<VentasViewProps['onCreateSaleRequest']>[0]) => {
+    const res = onCreateSaleRequest(payload);
+    if (res.ok) {
+      setSelectedSale(null);
+      setDrawerOpen(false);
+      setEditingSale(null);
+      setFeedback({
+        type: 'success',
+        message: 'Solicitud enviada. Queda pendiente de aprobación por Administración o Gerencia.',
+      });
+    }
+    return res;
+  };
+
+  const handleApproveRequest = (req: SaleChangeRequest) => {
+    const res = onApproveSaleRequest(req.id);
+    if (!res.ok) {
+      setFeedback({ type: 'error', message: res.error ?? 'No se pudo aprobar la solicitud.' });
+      return;
+    }
+    setFeedback({
+      type: 'success',
+      message: `Solicitud sobre ${req.saleCode} aprobada y registrada en el Historial.`,
+    });
+  };
+
+  const handleConfirmRejectRequest = (reason: string) => {
+    if (!rejectingRequest) return { ok: false, error: 'No hay solicitud seleccionada.' };
+    const res = onRejectSaleRequest(rejectingRequest.id, reason);
+    if (res.ok) {
+      setFeedback({
+        type: 'success',
+        message: `Solicitud sobre ${rejectingRequest.saleCode} rechazada.`,
+      });
+      setRejectingRequest(null);
+    }
+    return res;
   };
 
   const filtered = useMemo(() => {
@@ -1494,9 +1648,12 @@ export function VentasView({
       header: 'Acciones',
       align: 'right',
       render: (r: SalesOrder) => {
+        const directEditable = canDirectEditSale(r);
+        const own = isOwnSale(r);
         const withinWindow = canModifyRecord(activeRole, r.createdAt, nowMs);
+        const pendingReq = hasPendingRequest(r.id);
         const remainingMins =
-          activeRole === 'ventas' && withinWindow
+          activeRole === 'ventas' && directEditable
             ? getRemainingEditMinutes(r.createdAt, nowMs)
             : null;
         return (
@@ -1505,42 +1662,60 @@ export function VentasView({
               <>
                 <button
                   type="button"
-                  disabled={!withinWindow}
+                  disabled={!directEditable}
                   onClick={(e) => {
                     e.stopPropagation();
                     openEdit(r);
                   }}
                   aria-label={`Editar venta ${r.code}`}
                   title={
-                    withinWindow
+                    directEditable
                       ? remainingMins !== null
-                        ? `Editar venta (${remainingMins} min restantes)`
+                        ? `Editar nombre, DNI o notas (${remainingMins} min restantes)`
                         : 'Editar venta'
-                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                      : !own
+                        ? 'Solo puedes editar tus propias ventas'
+                        : 'Plazo de 10 min vencido · Solicita aprobación a Administración o Gerencia'
                   }
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  disabled={!withinWindow}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPendingCancel(r);
-                  }}
-                  aria-label={`Anular venta ${r.code}`}
-                  title={
-                    withinWindow
-                      ? remainingMins !== null
-                        ? `Anular venta (${remainingMins} min restantes)`
-                        : 'Anular venta'
-                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
-                  }
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                {isApprover ? (
+                  <button
+                    type="button"
+                    disabled={!withinWindow}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPendingCancel(r);
+                    }}
+                    aria-label={`Anular venta ${r.code}`}
+                    title={withinWindow ? 'Anular venta' : 'Solo Administración o Gerencia'}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!own || pendingReq}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRequestModal({ sale: r, mode: 'cancel' });
+                    }}
+                    aria-label={`Solicitar aprobación para ${r.code}`}
+                    title={
+                      !own
+                        ? 'Solo puedes solicitar cambios en tus propias ventas'
+                        : pendingReq
+                          ? 'Ya tiene una solicitud pendiente'
+                          : 'Solicitar cambio o anulación a Administración o Gerencia'
+                    }
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-amber-50 hover:text-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </>
             ) : (
               <span className="text-[11px] text-slate-400">Conservada</span>
@@ -1551,6 +1726,10 @@ export function VentasView({
     },
   ];
 
+  const visibleRequests = isApprover
+    ? saleRequests
+    : saleRequests.filter((r) => r.requestedBy === currentUserName);
+  const pendingRequestsCount = visibleRequests.filter((r) => r.status === 'Pendiente').length;
   const activeSales = salesOrders.filter((o) => o.status !== 'Anulada');
   const voidedCount = salesOrders.length - activeSales.length;
   const todaySales = activeSales.reduce((sum, o) => sum + o.total, 0);
@@ -1560,6 +1739,101 @@ export function VentasView({
     ? books.find((b) => b.id === pendingCancel.bookId)
     : undefined;
 
+  const requestColumns: ColumnDef<SaleChangeRequest>[] = [
+    {
+      key: 'requestedAt',
+      header: 'Fecha y hora',
+      className: 'whitespace-nowrap',
+      render: (r) => <span className="font-mono text-xs text-slate-700 tabular-nums">{r.requestedAt}</span>,
+    },
+    {
+      key: 'saleCode',
+      header: 'Pedido / Tipo',
+      render: (r) => (
+        <div>
+          <div className="font-mono text-xs font-semibold text-slate-900">{r.saleCode}</div>
+          <div className="text-[11px] text-slate-500">
+            {r.type === 'cancel' ? 'Anulación' : 'Cambio libro/cant./pago'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'requestedBy',
+      header: 'Solicitado por',
+      render: (r) => <span className="text-xs font-medium text-slate-900">{r.requestedBy}</span>,
+    },
+    {
+      key: 'detail',
+      header: 'Detalle y motivo',
+      render: (r) => (
+        <div className="max-w-[300px] whitespace-normal text-xs leading-relaxed">
+          <p className="text-slate-500">De: {r.previousSummary}</p>
+          <p className="font-medium text-slate-900">A: {r.proposedSummary}</p>
+          <p className="mt-0.5 text-slate-600">Motivo: {r.reason}</p>
+          {r.rejectionReason && (
+            <p className="mt-0.5 text-red-700">Rechazo: {r.rejectionReason}</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Estado / Revisión',
+      render: (r) => (
+        <div>
+          <StatusText
+            label={r.status}
+            tone={
+              r.status === 'Aprobada'
+                ? 'positive'
+                : r.status === 'Rechazada'
+                  ? 'danger'
+                  : 'warning'
+            }
+          />
+          {r.reviewedBy && (
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {r.reviewedBy} ({r.reviewedByRoleLabel})
+            </div>
+          )}
+        </div>
+      ),
+    },
+    ...(isApprover
+      ? [
+          {
+            key: 'actions',
+            header: 'Decisión',
+            align: 'right' as const,
+            render: (r: SaleChangeRequest) =>
+              r.status === 'Pendiente' ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleApproveRequest(r)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Aprobar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectingRequest(r)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Rechazar</span>
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-400">Revisada</span>
+              ),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -1567,8 +1841,8 @@ export function VentasView({
         title="Ventas y pedidos"
         description={
           activeRole === 'ventas'
-            ? 'Registra ventas minoristas y consulta tus pedidos. Puedes editar o anular ventas recién registradas durante los primeros 10 minutos.'
-            : 'Registra, edita o anula ventas minoristas conservando el historial y el motivo. Al anular, el stock se restablece automáticamente.'
+            ? 'Registra ventas confirmando el resumen. Puedes editar nombre, DNI y notas de tus propias ventas durante 10 minutos con motivo; para cambios mayores o anulaciones envía una solicitud.'
+            : 'Registra, edita, anula ventas y aprueba o rechaza solicitudes del equipo de ventas dejando constancia en el Historial.'
         }
         actions={
           <button
@@ -1595,7 +1869,16 @@ export function VentasView({
           }
         />
         <StatCard label="Ticket promedio" value={formatCurrency(avgTicket)} context="Clientes minoristas" />
-        <StatCard label="Pedidos por atender" value={String(prepCount)} context="Pendientes y en preparación" />
+        <StatCard
+          label={pendingRequestsCount > 0 ? 'Solicitudes pendientes' : 'Pedidos por atender'}
+          value={String(pendingRequestsCount > 0 ? pendingRequestsCount : prepCount)}
+          context={
+            pendingRequestsCount > 0
+              ? 'Esperando aprobación de Admin o Gerencia'
+              : 'Pendientes y en preparación'
+          }
+          onClick={pendingRequestsCount > 0 ? () => setChannel('Solicitudes') : undefined}
+        />
       </div>
 
       <FilterBar
@@ -1612,21 +1895,37 @@ export function VentasView({
             value: 'Anuladas',
             label: voidedCount > 0 ? `Anuladas (${voidedCount})` : 'Anuladas',
           },
+          {
+            value: 'Solicitudes',
+            label:
+              pendingRequestsCount > 0
+                ? `Solicitudes (${pendingRequestsCount})`
+                : `Solicitudes (${visibleRequests.length})`,
+          },
         ]}
         activeTab={channel}
         onTabChange={setChannel}
       />
 
-      <DataTable
-        columns={columns}
-        rows={filtered}
-        onRowClick={(row) => setSelectedSale(row)}
-        footerSummary={
-          activeRole === 'ventas'
-            ? 'Haz clic en una venta para ver sus detalles. Puedes editar o anular ventas recién creadas durante los primeros 10 minutos.'
-            : 'Haz clic en una venta para ver detalles, editarla o anularla dejando registrado el motivo.'
-        }
-      />
+      {channel === 'Solicitudes' ? (
+        <DataTable
+          columns={requestColumns}
+          rows={visibleRequests}
+          emptyTitle="Sin solicitudes registradas"
+          emptyDescription="Cuando el rol Ventas solicite cambiar un libro, cantidad, forma de pago o anular una venta, aparecerá aquí para su aprobación."
+        />
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={filtered}
+          onRowClick={(row) => setSelectedSale(row)}
+          footerSummary={
+            activeRole === 'ventas'
+              ? 'En tus propias ventas puedes editar nombre, DNI y notas durante 10 min indicando motivo. Para otros cambios o anular, envía una solicitud.'
+              : 'Haz clic en una venta para ver detalles, editarla o anularla dejando registrado el motivo.'
+          }
+        />
+      )}
 
       {/* Sale Detail Modal */}
       {selectedSale && (
@@ -1754,22 +2053,47 @@ export function VentasView({
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-6 py-3.5">
               <div className="flex flex-col gap-1">
                 {selectedSale.status !== 'Anulada' && (
-                  <button
-                    type="button"
-                    disabled={!canModifySale(selectedSale)}
-                    title={!canModifySale(selectedSale) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
-                    onClick={() => setPendingCancel(selectedSale)}
-                    className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Anular venta</span>
-                  </button>
+                  isApprover ? (
+                    <button
+                      type="button"
+                      onClick={() => setPendingCancel(selectedSale)}
+                      className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                    >
+                      <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Anular venta</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canRequestChangeOnSale(selectedSale)}
+                      title={
+                        !isOwnSale(selectedSale)
+                          ? 'Solo puedes enviar solicitudes sobre tus propias ventas'
+                          : hasPendingRequest(selectedSale.id)
+                            ? 'Ya existe una solicitud pendiente para esta venta'
+                            : 'Solicitar aprobación de cambio o anulación'
+                      }
+                      onClick={() =>
+                        setRequestModal({ sale: selectedSale, mode: 'cancel' })
+                      }
+                      className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {hasPendingRequest(selectedSale.id)
+                          ? 'Solicitud pendiente'
+                          : 'Solicitar cambio / anulación'}
+                      </span>
+                    </button>
+                  )
                 )}
                 {activeRole === 'ventas' && selectedSale.status !== 'Anulada' && (
                   <span className="text-[11px] text-slate-500">
-                    {canModifySale(selectedSale)
-                      ? `Editable/anulable por ${getRemainingEditMinutes(selectedSale.createdAt, nowMs)} min más.`
-                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia.'}
+                    {!isOwnSale(selectedSale)
+                      ? 'Esta venta pertenece a otro usuario.'
+                      : canDirectEditSale(selectedSale)
+                        ? `Nombre, DNI y notas editables por ${getRemainingEditMinutes(selectedSale.createdAt, nowMs)} min más.`
+                        : 'Plazo de 10 min vencido para edición directa.'}
                   </span>
                 )}
               </div>
@@ -1777,13 +2101,19 @@ export function VentasView({
                 {selectedSale.status !== 'Anulada' && (
                   <button
                     type="button"
-                    disabled={!canModifySale(selectedSale)}
-                    title={!canModifySale(selectedSale) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
+                    disabled={!canDirectEditSale(selectedSale)}
+                    title={
+                      !canDirectEditSale(selectedSale)
+                        ? !isOwnSale(selectedSale)
+                          ? 'Solo puedes editar tus propias ventas'
+                          : 'Plazo de 10 min vencido · Solicita aprobación a Administración o Gerencia'
+                        : undefined
+                    }
                     onClick={() => openEdit(selectedSale)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Editar venta</span>
+                    <span>{activeRole === 'ventas' ? 'Editar datos' : 'Editar venta'}</span>
                   </button>
                 )}
                 <button
@@ -1800,252 +2130,313 @@ export function VentasView({
       )}
 
       {/* Create / Edit Sale SlideOver */}
-      <SlideOverForm
-        open={drawerOpen}
-        onClose={() => {
-          setDrawerOpen(false);
-          setEditingSale(null);
-        }}
-        title={editingSale ? `Editar venta ${editingSale.code}` : 'Registrar nueva venta'}
-        subtitle={
-          editingSale
-            ? 'Corrige los datos del pedido. Si está vinculado a un libro, el stock se ajustará.'
-            : 'Selecciona una obra del inventario para calcular el total y descontar stock automáticamente.'
-        }
-      >
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {formError && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{formError}</span>
-            </div>
-          )}
+      {(() => {
+        const isSellerRestrictedEdit = Boolean(editingSale && activeRole === 'ventas');
+        return (
+          <SlideOverForm
+            open={drawerOpen}
+            onClose={() => {
+              setDrawerOpen(false);
+              setEditingSale(null);
+              setEditReason('');
+            }}
+            title={
+              editingSale
+                ? isSellerRestrictedEdit
+                  ? `Editar datos · ${editingSale.code}`
+                  : `Editar venta ${editingSale.code}`
+                : 'Registrar nueva venta'
+            }
+            subtitle={
+              isSellerRestrictedEdit
+                ? 'Solo puedes modificar nombre, DNI y notas indicando el motivo. Para cambiar libro, cantidad o pago solicita aprobación.'
+                : editingSale
+                  ? 'Corrige los datos del pedido. Si está vinculado a un libro, el stock se ajustará.'
+                  : 'Selecciona una obra del inventario. Verás un resumen para confirmar antes de registrar.'
+            }
+          >
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {formError && (
+                <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{formError}</span>
+                </div>
+              )}
 
-          <div ref={bookPickerRef} className="relative">
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Obra del inventario * (usa su precio de venta registrado)
-            </label>
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={bookQuery}
-                onFocus={() => setBookDropdownOpen(true)}
-                onChange={(e) => {
-                  setBookQuery(e.target.value);
-                  setForm((f) => ({ ...f, bookId: '', total: '0.00' }));
-                  setBookDropdownOpen(true);
-                }}
-                placeholder="Buscar libro, historieta o manga..."
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              />
-              {bookQuery && (
+              {isSellerRestrictedEdit && editingSale && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900">
+                  <span>¿Necesitas cambiar libro, cantidad, pago o anular?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setRequestModal({ sale: editingSale, mode: 'edit' });
+                    }}
+                    className="shrink-0 font-semibold text-[#1E40AF] hover:underline cursor-pointer"
+                  >
+                    Solicitar aprobación
+                  </button>
+                </div>
+              )}
+
+              <div ref={bookPickerRef} className="relative">
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Obra del inventario * (usa su precio de venta registrado)
+                </label>
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    disabled={isSellerRestrictedEdit}
+                    value={bookQuery}
+                    onFocus={() => setBookDropdownOpen(true)}
+                    onChange={(e) => {
+                      setBookQuery(e.target.value);
+                      setForm((f) => ({ ...f, bookId: '', total: '0.00' }));
+                      setBookDropdownOpen(true);
+                    }}
+                    placeholder="Buscar libro, historieta o manga..."
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                  {bookQuery && !isSellerRestrictedEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBookQuery('');
+                        setForm((f) => ({ ...f, bookId: '', total: '0.00' }));
+                      }}
+                      aria-label="Limpiar obra"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                {bookDropdownOpen && !isSellerRestrictedEdit && matchingBooks.length > 0 && (
+                  <ul className="erp-scroll absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                    {matchingBooks.map((book) => (
+                      <li key={book.id}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectBook(book)}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-50"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-900">{book.title}</p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {formatWorkSubLabel(book)} · Stock: {book.stock} u.
+                            </p>
+                          </div>
+                          <span className="shrink-0 font-mono font-semibold text-[#1E40AF]">
+                            {formatCurrency(book.price)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {selectedBook && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {isSameOriginalBook ? 'Precio original conservado: ' : 'P. venta registrado: '}
+                    <strong className="font-mono text-slate-800">{formatCurrency(effectiveUnitPrice)}</strong> c/u · Stock: {selectedBook.stock} u.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Nombre completo del cliente *
+                </label>
+                <input
+                  type="text"
+                  value={form.customer}
+                  onChange={(e) => setForm((f) => ({ ...f, customer: e.target.value }))}
+                  placeholder="Ej. María López Quispe"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">DNI (opcional)</label>
+                  <input
+                    type="text"
+                    maxLength={8}
+                    value={form.dni}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, dni: e.target.value.replace(/\D/g, '') }))
+                    }
+                    placeholder="Ej. 72419832"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Fecha</label>
+                  <input
+                    type="text"
+                    disabled={isSellerRestrictedEdit}
+                    value={form.date}
+                    onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Hora</label>
+                  <input
+                    type="time"
+                    disabled={isSellerRestrictedEdit}
+                    value={form.time}
+                    onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Canal de venta</label>
+                  <select
+                    disabled={isSellerRestrictedEdit}
+                    value={form.channel}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, channel: e.target.value as SalesOrder['channel'] }))
+                    }
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  >
+                    <option value="Tienda física">Tienda física</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Web">Web</option>
+                    <option value="Referido">Referido</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Método de pago</label>
+                  <select
+                    disabled={isSellerRestrictedEdit}
+                    value={form.paymentMethod}
+                    onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  >
+                    <option>Efectivo</option>
+                    <option>Yape / Plin</option>
+                    <option>Tarjeta</option>
+                    <option>Transferencia</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Ejemplares *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    disabled={isSellerRestrictedEdit}
+                    value={form.itemsCount}
+                    onChange={(e) => {
+                      const nextQty = e.target.value;
+                      const qtyNum = Math.max(0, Math.floor(Number(nextQty) || 0));
+                      setForm((f) => ({
+                        ...f,
+                        itemsCount: nextQty,
+                        total: selectedBook ? (qtyNum * effectiveUnitPrice).toFixed(2) : f.total,
+                      }));
+                    }}
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Total automático (S/)</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={
+                      selectedBook
+                        ? formatCurrency(Math.max(0, Math.floor(Number(form.itemsCount) || 0)) * effectiveUnitPrice)
+                        : 'S/ 0.00'
+                    }
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm font-semibold text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Estado</label>
+                  <select
+                    disabled={isSellerRestrictedEdit}
+                    value={form.status}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, status: e.target.value as SalesOrder['status'] }))
+                    }
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                  >
+                    <option value="Entregado">Entregado</option>
+                    <option value="En preparación">En preparación</option>
+                    <option value="Pendiente">Pendiente</option>
+                    <option value="Facturado">Facturado</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Notas (opcional)</label>
+                <textarea
+                  rows={2}
+                  value={form.notes}
+                  onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                  placeholder="Observaciones de la venta..."
+                  className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+                />
+              </div>
+
+              {editingSale && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Motivo de la edición {isSellerRestrictedEdit ? '*' : '(opcional)'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    required={isSellerRestrictedEdit}
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="Ej. Corrección de error al digitar el nombre o DNI del cliente..."
+                    className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
                 <button
                   type="button"
                   onClick={() => {
-                    setBookQuery('');
-                    setForm((f) => ({ ...f, bookId: '', total: '0.00' }));
+                    setDrawerOpen(false);
+                    setEditingSale(null);
+                    setEditReason('');
                   }}
-                  aria-label="Limpiar obra"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Cancelar
                 </button>
-              )}
-            </div>
-            {bookDropdownOpen && matchingBooks.length > 0 && (
-              <ul className="erp-scroll absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
-                {matchingBooks.map((book) => (
-                  <li key={book.id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectBook(book)}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-50"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-900">{book.title}</p>
-                        <p className="truncate text-[11px] text-slate-500">
-                          {formatWorkSubLabel(book)} · Stock: {book.stock} u.
-                        </p>
-                      </div>
-                      <span className="shrink-0 font-mono font-semibold text-[#1E40AF]">
-                        {formatCurrency(book.price)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {selectedBook && (
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isSameOriginalBook ? 'Precio original conservado: ' : 'P. venta registrado: '}
-                <strong className="font-mono text-slate-800">{formatCurrency(effectiveUnitPrice)}</strong> c/u · Stock: {selectedBook.stock} u.
-              </p>
-            )}
-          </div>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E3A8A]"
+                >
+                  {editingSale ? 'Guardar cambios' : 'Revisar y confirmar'}
+                </button>
+              </div>
+            </form>
+          </SlideOverForm>
+        );
+      })()}
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              Nombre completo del cliente *
-            </label>
-            <input
-              type="text"
-              value={form.customer}
-              onChange={(e) => setForm((f) => ({ ...f, customer: e.target.value }))}
-              placeholder="Ej. María López Quispe"
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">DNI (opcional)</label>
-              <input
-                type="text"
-                maxLength={8}
-                value={form.dni}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, dni: e.target.value.replace(/\D/g, '') }))
-                }
-                placeholder="Ej. 72419832"
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Fecha</label>
-              <input
-                type="text"
-                value={form.date}
-                onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Hora</label>
-              <input
-                type="time"
-                value={form.time}
-                onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Canal de venta</label>
-              <select
-                value={form.channel}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, channel: e.target.value as SalesOrder['channel'] }))
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              >
-                <option value="Tienda física">Tienda física</option>
-                <option value="WhatsApp">WhatsApp</option>
-                <option value="Web">Web</option>
-                <option value="Referido">Referido</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Método de pago</label>
-              <select
-                value={form.paymentMethod}
-                onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              >
-                <option>Efectivo</option>
-                <option>Yape / Plin</option>
-                <option>Tarjeta</option>
-                <option>Transferencia</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Ejemplares *</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={form.itemsCount}
-                onChange={(e) => {
-                  const nextQty = e.target.value;
-                  const qtyNum = Math.max(0, Math.floor(Number(nextQty) || 0));
-                  setForm((f) => ({
-                    ...f,
-                    itemsCount: nextQty,
-                    total: selectedBook ? (qtyNum * effectiveUnitPrice).toFixed(2) : f.total,
-                  }));
-                }}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Total automático (S/)</label>
-              <input
-                type="text"
-                readOnly
-                value={
-                  selectedBook
-                    ? formatCurrency(Math.max(0, Math.floor(Number(form.itemsCount) || 0)) * effectiveUnitPrice)
-                    : 'S/ 0.00'
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm font-semibold text-slate-800"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Estado</label>
-              <select
-                value={form.status}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, status: e.target.value as SalesOrder['status'] }))
-                }
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-              >
-                <option value="Entregado">Entregado</option>
-                <option value="En preparación">En preparación</option>
-                <option value="Pendiente">Pendiente</option>
-                <option value="Facturado">Facturado</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Notas (opcional)</label>
-            <textarea
-              rows={2}
-              value={form.notes}
-              onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-              placeholder="Observaciones o motivo de edición..."
-              className="w-full rounded-lg border border-slate-200 bg-white p-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                setEditingSale(null);
-              }}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E3A8A]"
-            >
-              {editingSale ? 'Guardar cambios' : 'Registrar venta'}
-            </button>
-          </div>
-        </form>
-      </SlideOverForm>
+      <SaleConfirmModal
+        open={Boolean(pendingSaleConfirm)}
+        summary={pendingSaleConfirm?.summary ?? null}
+        onCancel={() => setPendingSaleConfirm(null)}
+        onConfirm={handleConfirmNewSale}
+      />
 
       <CancelSaleDialog
         open={Boolean(pendingCancel)}
@@ -2053,6 +2444,22 @@ export function VentasView({
         linkedBookTitle={pendingCancelBook?.title}
         onCancel={() => setPendingCancel(null)}
         onConfirm={confirmCancelSale}
+      />
+
+      <SaleRequestModal
+        open={Boolean(requestModal)}
+        sale={requestModal?.sale ?? null}
+        initialMode={requestModal?.mode ?? 'edit'}
+        books={books}
+        onClose={() => setRequestModal(null)}
+        onSubmit={handleRequestSubmit}
+      />
+
+      <RejectRequestModal
+        open={Boolean(rejectingRequest)}
+        saleCode={rejectingRequest?.saleCode ?? ''}
+        onCancel={() => setRejectingRequest(null)}
+        onConfirm={handleConfirmRejectRequest}
       />
     </div>
   );

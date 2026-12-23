@@ -4,6 +4,7 @@ import {
   BookOpen,
   ShoppingBag,
   Receipt,
+  ClipboardCheck,
   Users,
   Building2,
   Landmark,
@@ -31,6 +32,7 @@ const MODULE_ICONS: Record<ModuleId, ComponentType<{ className?: string }>> = {
   catalogo: BookOpen,
   compras: ShoppingBag,
   ventas: Receipt,
+  solicitudes: ClipboardCheck,
   clientes: Users,
   proveedores: Building2,
   finanzas: Landmark,
@@ -52,6 +54,7 @@ export interface SidebarProps {
   onCloseMobile: () => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  pendingRequestsCount?: number;
 }
 
 export function Sidebar({
@@ -62,6 +65,7 @@ export function Sidebar({
   onCloseMobile,
   collapsed,
   onToggleCollapse,
+  pendingRequestsCount = 0,
 }: SidebarProps) {
   const renderNavContent = (isMobileDrawer: boolean) => {
     const showLabels = isMobileDrawer || !collapsed;
@@ -153,6 +157,11 @@ export function Sidebar({
                         <span className="nav-generate-label min-w-0 flex-1 truncate text-left">
                           {item.label}
                         </span>
+                        {item.id === 'solicitudes' && pendingRequestsCount > 0 && (
+                          <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+                            {pendingRequestsCount}
+                          </span>
+                        )}
                         {item.futureIntegration && (
                           <span className="shrink-0 text-[10px] font-normal text-slate-400">
                             Próx.

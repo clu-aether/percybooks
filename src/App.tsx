@@ -17,6 +17,7 @@ import type {
   ModuleId,
   NotificationItem,
   PurchaseOrder,
+  SaleChangeRequest,
   SalesOrder,
   Supplier,
   UserRole,
@@ -36,6 +37,7 @@ import {
   VentasView,
 } from './features/comercial/ComercialViews';
 import { ProveedoresView } from './features/comercial/ProveedoresView';
+import { SolicitudesView } from './features/comercial/SolicitudesView';
 import {
   ComprobantesView,
   CuentasPorCobrarView,
@@ -193,6 +195,7 @@ export default function App() {
   const [suppliers, setSuppliers] = useState<Supplier[]>(DEMO_SUPPLIERS);
   const [purchases, setPurchases] = useState<PurchaseOrder[]>(DEMO_PURCHASES);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [saleRequests, setSaleRequests] = useState<SaleChangeRequest[]>([]);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [undoBannerDismissed, setUndoBannerDismissed] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
@@ -250,6 +253,10 @@ export default function App() {
   };
 
   const handleUndo = () => {
+    if (activeRole === 'ventas') {
+      setUndoError('El botón Deshacer está disponible solo para Administración y Gerencia.');
+      return;
+    }
     const latest = undoStack[0];
     if (!latest) return;
     if (!canModifyRecord(activeRole, latest.createdAt, Date.now())) {
@@ -497,19 +504,80 @@ export default function App() {
     triggerSalePulse(stampedOrder.code, stampedOrder.total);
   };
 
-  const handleUpdateSale = (updated: SalesOrder): { ok: boolean; error?: string } => {
+  const handleUpdateSale = (
+    updated: SalesOrder,
+    reason?: string
+  ): { ok: boolean; error?: string } => {
     const existing = salesOrders.find((o) => o.id === updated.id);
     if (!existing) {
       return { ok: false, error: 'La venta ya no existe.' };
-    }
-    if (!canModifyRecord(activeRole, existing.createdAt, Date.now())) {
-      return { ok: false, error: EDIT_WINDOW_EXPIRED_MESSAGE };
     }
     if (existing.status === 'Anulada') {
       return { ok: false, error: 'No se puede editar una venta que ya fue anulada.' };
     }
     if (updated.status === 'Anulada') {
       return { ok: false, error: 'Para anular una venta usa la opción "Anular venta".' };
+    }
+
+    const trimmedReason = (reason ?? '').trim();
+
+    if (activeRole === 'ventas') {
+      const currentUser = ROLES[activeRole].userName;
+      if (existing.seller !== currentUser) {
+        return { ok: false, error: 'Solo puedes editar tus propias ventas.' };
+      }
+      if (!canModifyRecord(activeRole, existing.createdAt, Date.now())) {
+        return { ok: false, error: EDIT_WINDOW_EXPIRED_MESSAGE };
+      }
+      if (!trimmedReason) {
+        return { ok: false, error: 'Debes indicar el motivo de la edición.' };
+      }
+      const restrictedChanged =
+        (updated.bookId ?? '') !== (existing.bookId ?? '') ||
+        updated.itemsCount !== existing.itemsCount ||
+        (updated.paymentMethod ?? 'Efectivo') !== (existing.paymentMethod ?? 'Efectivo') ||
+        updated.channel !== existing.channel ||
+        updated.date !== existing.date ||
+        (updated.time ?? '') !== (existing.time ?? '') ||
+        updated.status !== existing.status ||
+        updated.unitPrice !== existing.unitPrice ||
+        updated.total !== existing.total;
+
+      if (restrictedChanged) {
+        return {
+          ok: false,
+          error:
+            'El rol Ventas solo puede editar nombre, DNI y notas directamente. Para cambiar libro, cantidad o forma de pago debes solicitar aprobación a Administración o Gerencia.',
+        };
+      }
+
+      const restrictedUpdate: SalesOrder = {
+        ...existing,
+        customer: updated.customer.trim() || existing.customer,
+        dni: updated.dni?.trim() || undefined,
+        notes: updated.notes?.trim() || undefined,
+      };
+      const diff = buildSaleDiff(existing, restrictedUpdate);
+      if (!diff) {
+        return { ok: false, error: 'No se realizaron cambios en nombre, DNI ni notas.' };
+      }
+      setSalesOrders((prev) =>
+        prev.map((o) => (o.id === restrictedUpdate.id ? restrictedUpdate : o))
+      );
+      appendAuditLogs([
+        {
+          area: 'Ventas',
+          action: 'Venta editada (datos de cliente/notas)',
+          target: existing.code,
+          previousValue: diff.previousValue,
+          newValue: `${diff.newValue} · Motivo: ${trimmedReason}`,
+        },
+      ]);
+      return { ok: true };
+    }
+
+    if (!canModifyRecord(activeRole, existing.createdAt, Date.now())) {
+      return { ok: false, error: EDIT_WINDOW_EXPIRED_MESSAGE };
     }
 
     const oldBookId = existing.bookId;
@@ -635,7 +703,8 @@ export default function App() {
         action: 'Venta editada',
         target: existing.code,
         previousValue: diff.previousValue,
-        newValue: diff.newValue,
+        newValue: trimmedReason ? `${diff.newValue} · Motivo: ${trimmedReason}` : diff.newValue,
+        approvedBy: `${ROLES[activeRole].userName} (${ROLES[activeRole].label})`,
       });
     }
     appendAuditLogs(pendingLogs);
@@ -646,6 +715,13 @@ export default function App() {
     id: string,
     reason: string
   ): { ok: boolean; error?: string; restoredUnits?: number; bookTitle?: string } => {
+    if (activeRole === 'ventas') {
+      return {
+        ok: false,
+        error:
+          'El rol Ventas no puede anular ventas directamente. Solicita aprobación de Administración o Gerencia indicando el motivo.',
+      };
+    }
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       return { ok: false, error: 'Debes indicar el motivo de la anulación.' };
@@ -666,6 +742,8 @@ export default function App() {
     let restoredUnits: number | undefined;
     let bookTitle: string | undefined;
     const pendingLogs: Array<Omit<AuditLogEntry, 'id' | 'date' | 'user' | 'roleLabel'>> = [];
+
+    const approverText = `${ROLES[activeRole].userName} (${ROLES[activeRole].label})`;
 
     if (existing.bookId) {
       const target = books.find((b) => b.id === existing.bookId);
@@ -691,6 +769,7 @@ export default function App() {
           target: target.title,
           previousValue: `Stock: ${target.stock} u.`,
           newValue: `Stock: ${nextStock} u. (${existing.code})`,
+          approvedBy: approverText,
         });
       }
     }
@@ -715,9 +794,426 @@ export default function App() {
       target: existing.code,
       previousValue: `Estado: ${existing.status} · ${formatCurrency(existing.total)}`,
       newValue: `Estado: Anulada · Motivo: ${trimmedReason}`,
+      approvedBy: approverText,
     });
     appendAuditLogs(pendingLogs);
     return { ok: true, restoredUnits, bookTitle };
+  };
+
+  const handleCreateSaleRequest = (payload: {
+    saleId: string;
+    type: 'edit' | 'cancel';
+    reason: string;
+    proposedBookId?: string;
+    proposedItemsCount?: number;
+    proposedPaymentMethod?: string;
+  }): { ok: boolean; error?: string } => {
+    const trimmedReason = payload.reason.trim();
+    if (!trimmedReason) {
+      return { ok: false, error: 'Debes indicar el motivo de la solicitud.' };
+    }
+    const existing = salesOrders.find((o) => o.id === payload.saleId);
+    if (!existing) {
+      return { ok: false, error: 'La venta seleccionada no existe.' };
+    }
+    if (existing.status === 'Anulada') {
+      return { ok: false, error: 'Esta venta ya fue anulada.' };
+    }
+    if (activeRole === 'ventas' && existing.seller !== ROLES[activeRole].userName) {
+      return { ok: false, error: 'Solo puedes enviar solicitudes sobre tus propias ventas.' };
+    }
+    const duplicate = saleRequests.find(
+      (r) => r.saleId === existing.id && r.status === 'Pendiente'
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: 'Ya existe una solicitud pendiente de aprobación para esta venta.',
+      };
+    }
+
+    const currentBook = existing.bookId ? books.find((b) => b.id === existing.bookId) : undefined;
+    const prevSummary = `${existing.bookTitle ?? currentBook?.title ?? 'Sin obra'} · ${existing.itemsCount} u. · ${existing.paymentMethod ?? 'Efectivo'} · ${formatCurrency(existing.total)}`;
+
+    let proposedBookId = existing.bookId;
+    let proposedBookTitle = existing.bookTitle;
+    let proposedItemsCount = existing.itemsCount;
+    let proposedPaymentMethod = existing.paymentMethod ?? 'Efectivo';
+    let proposedUnitPrice = existing.unitPrice;
+    let proposedTotal = existing.total;
+    let proposedSummary = 'Anulación de la venta y devolución de stock';
+
+    if (payload.type === 'edit') {
+      proposedBookId = payload.proposedBookId ?? existing.bookId;
+      proposedItemsCount = Math.max(
+        1,
+        Math.floor(payload.proposedItemsCount ?? existing.itemsCount)
+      );
+      proposedPaymentMethod = payload.proposedPaymentMethod ?? existing.paymentMethod ?? 'Efectivo';
+      const targetBook = proposedBookId ? books.find((b) => b.id === proposedBookId) : undefined;
+      if (!targetBook) {
+        return { ok: false, error: 'Selecciona una obra válida del inventario.' };
+      }
+      const sameBook = proposedBookId === existing.bookId;
+      if (!sameBook && proposedItemsCount > targetBook.stock) {
+        return {
+          ok: false,
+          error: `Stock insuficiente en "${targetBook.title}" (disponible: ${targetBook.stock} u.).`,
+        };
+      }
+      if (sameBook && proposedItemsCount - existing.itemsCount > targetBook.stock) {
+        return {
+          ok: false,
+          error: `Stock insuficiente para aumentar a ${proposedItemsCount} u. (adicional disponible: ${targetBook.stock} u.).`,
+        };
+      }
+      const changedAnything =
+        proposedBookId !== existing.bookId ||
+        proposedItemsCount !== existing.itemsCount ||
+        proposedPaymentMethod !== (existing.paymentMethod ?? 'Efectivo');
+      if (!changedAnything) {
+        return {
+          ok: false,
+          error: 'Modifica el libro, la cantidad o la forma de pago antes de solicitar aprobación.',
+        };
+      }
+      proposedBookTitle = sameBook ? existing.bookTitle ?? targetBook.title : targetBook.title;
+      proposedUnitPrice = sameBook
+        ? existing.unitPrice !== undefined
+          ? existing.unitPrice
+          : existing.itemsCount > 0
+            ? Number((existing.total / existing.itemsCount).toFixed(2))
+            : targetBook.price
+        : targetBook.price;
+      proposedTotal = Number((proposedItemsCount * proposedUnitPrice).toFixed(2));
+      proposedSummary = `${proposedBookTitle} · ${proposedItemsCount} u. · ${proposedPaymentMethod} · ${formatCurrency(proposedTotal)}`;
+    }
+
+    const request: SaleChangeRequest = {
+      id: `sr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      saleId: existing.id,
+      saleCode: existing.code,
+      type: payload.type,
+      requestedBy: ROLES[activeRole].userName,
+      requestedByRole: activeRole,
+      requestedAt: formatAuditTimestamp(),
+      reason: trimmedReason,
+      status: 'Pendiente',
+      proposedBookId,
+      proposedBookTitle,
+      proposedItemsCount,
+      proposedPaymentMethod,
+      proposedUnitPrice,
+      proposedTotal,
+      previousSummary: prevSummary,
+      proposedSummary,
+    };
+
+    setSaleRequests((prev) => [request, ...prev]);
+    appendAuditLogs([
+      {
+        area: 'Ventas',
+        action:
+          payload.type === 'cancel'
+            ? 'Solicitud de anulación enviada'
+            : 'Solicitud de cambio enviada',
+        target: existing.code,
+        previousValue: prevSummary,
+        newValue: `${proposedSummary} · Motivo: ${trimmedReason}`,
+        approvedBy: 'Pendiente de aprobación',
+      },
+    ]);
+    return { ok: true };
+  };
+
+  const handleApproveSaleRequest = (requestId: string): { ok: boolean; error?: string } => {
+    if (activeRole !== 'admin' && activeRole !== 'gerencia') {
+      return {
+        ok: false,
+        error: 'Solo Administración o Gerencia pueden aprobar solicitudes.',
+      };
+    }
+    const req = saleRequests.find((r) => r.id === requestId);
+    if (!req) {
+      return { ok: false, error: 'La solicitud ya no existe.' };
+    }
+    if (req.status !== 'Pendiente') {
+      return { ok: false, error: 'Esta solicitud ya fue revisada.' };
+    }
+    const existing = salesOrders.find((o) => o.id === req.saleId);
+    if (!existing) {
+      return { ok: false, error: 'La venta asociada ya no existe.' };
+    }
+    if (existing.status === 'Anulada') {
+      return { ok: false, error: 'La venta asociada ya fue anulada previamente.' };
+    }
+
+    const approver = ROLES[activeRole];
+    const approverText = `${approver.userName} (${approver.label})`;
+    const reviewedAt = formatAuditTimestamp();
+
+    if (req.type === 'cancel') {
+      pushUndoSnapshot(`Solicitud aprobada (anulación ${existing.code})`, 'Ventas');
+      const pendingLogs: Array<Omit<AuditLogEntry, 'id' | 'date' | 'user' | 'roleLabel'>> = [];
+
+      if (existing.bookId) {
+        const target = books.find((b) => b.id === existing.bookId);
+        if (target) {
+          const nextStock = target.stock + existing.itemsCount;
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.id === existing.bookId
+                ? {
+                    ...b,
+                    stock: nextStock,
+                    soldThisMonth: Math.max(0, b.soldThisMonth - existing.itemsCount),
+                    status: computeBookStatus(nextStock, b.minStock),
+                  }
+                : b
+            )
+          );
+          pendingLogs.push({
+            area: 'Inventario',
+            action: 'Stock devuelto por anulación aprobada',
+            target: target.title,
+            previousValue: `Stock: ${target.stock} u.`,
+            newValue: `Stock: ${nextStock} u. (${existing.code})`,
+            approvedBy: approverText,
+          });
+        }
+      }
+
+      setSalesOrders((prev) =>
+        prev.map((o) =>
+          o.id === existing.id
+            ? {
+                ...o,
+                status: 'Anulada',
+                cancellationReason: req.reason,
+                cancelledAt: reviewedAt,
+              }
+            : o
+        )
+      );
+
+      pendingLogs.unshift({
+        area: 'Ventas',
+        action: 'Anulación aprobada',
+        target: existing.code,
+        previousValue: req.previousSummary,
+        newValue: `Estado: Anulada · Solicitó: ${req.requestedBy} · Motivo: ${req.reason}`,
+        approvedBy: approverText,
+      });
+      appendAuditLogs(pendingLogs);
+    } else {
+      const oldBookId = existing.bookId;
+      const newBookId = req.proposedBookId ?? existing.bookId;
+      const nextQty = req.proposedItemsCount ?? existing.itemsCount;
+      const nextPayment = req.proposedPaymentMethod ?? existing.paymentMethod ?? 'Efectivo';
+      const pendingLogs: Array<Omit<AuditLogEntry, 'id' | 'date' | 'user' | 'roleLabel'>> = [];
+      let normalizedOrder: SalesOrder = {
+        ...existing,
+        paymentMethod: nextPayment,
+        itemsCount: nextQty,
+        createdAt: existing.createdAt,
+      };
+
+      if (newBookId && oldBookId === newBookId) {
+        const target = books.find((b) => b.id === newBookId);
+        if (!target) {
+          return { ok: false, error: 'La obra ya no existe en el inventario.' };
+        }
+        const delta = nextQty - existing.itemsCount;
+        if (delta > target.stock) {
+          return {
+            ok: false,
+            error: `Stock insuficiente para aprobar el aumento (disponible adicional: ${target.stock} u.).`,
+          };
+        }
+        pushUndoSnapshot(`Solicitud aprobada (edición ${existing.code})`, 'Ventas');
+        if (delta !== 0) {
+          const nextStock = target.stock - delta;
+          setBooks((prev) =>
+            prev.map((b) =>
+              b.id === newBookId
+                ? {
+                    ...b,
+                    stock: nextStock,
+                    soldThisMonth: Math.max(0, b.soldThisMonth + delta),
+                    status: computeBookStatus(nextStock, b.minStock),
+                  }
+                : b
+            )
+          );
+          pendingLogs.push({
+            area: 'Inventario',
+            action: 'Stock ajustado por cambio aprobado',
+            target: target.title,
+            previousValue: `Stock: ${target.stock} u.`,
+            newValue: `Stock: ${nextStock} u. (${existing.code})`,
+            approvedBy: approverText,
+          });
+        }
+        const preservedPrice =
+          existing.unitPrice !== undefined
+            ? existing.unitPrice
+            : existing.itemsCount > 0
+              ? Number((existing.total / existing.itemsCount).toFixed(2))
+              : target.price;
+        normalizedOrder = {
+          ...normalizedOrder,
+          unitPrice: preservedPrice,
+          total: Number((nextQty * preservedPrice).toFixed(2)),
+        };
+      } else if (oldBookId !== newBookId) {
+        const newTarget = newBookId ? books.find((b) => b.id === newBookId) : undefined;
+        const oldTarget = oldBookId ? books.find((b) => b.id === oldBookId) : undefined;
+        if (!newTarget) {
+          return { ok: false, error: 'La nueva obra ya no existe en el inventario.' };
+        }
+        if (nextQty > newTarget.stock) {
+          return {
+            ok: false,
+            error: `Stock insuficiente en "${newTarget.title}" (disponible: ${newTarget.stock} u.).`,
+          };
+        }
+        pushUndoSnapshot(`Solicitud aprobada (cambio de obra ${existing.code})`, 'Ventas');
+        setBooks((prev) =>
+          prev.map((b) => {
+            if (oldBookId && b.id === oldBookId) {
+              const restored = b.stock + existing.itemsCount;
+              return {
+                ...b,
+                stock: restored,
+                soldThisMonth: Math.max(0, b.soldThisMonth - existing.itemsCount),
+                status: computeBookStatus(restored, b.minStock),
+              };
+            }
+            if (b.id === newTarget.id) {
+              const deducted = b.stock - nextQty;
+              return {
+                ...b,
+                stock: deducted,
+                soldThisMonth: b.soldThisMonth + nextQty,
+                status: computeBookStatus(deducted, b.minStock),
+              };
+            }
+            return b;
+          })
+        );
+        if (oldTarget) {
+          pendingLogs.push({
+            area: 'Inventario',
+            action: 'Stock devuelto por cambio de obra aprobado',
+            target: oldTarget.title,
+            previousValue: `Stock: ${oldTarget.stock} u.`,
+            newValue: `Stock: ${oldTarget.stock + existing.itemsCount} u. (${existing.code})`,
+            approvedBy: approverText,
+          });
+        }
+        pendingLogs.push({
+          area: 'Inventario',
+          action: 'Stock descontado por cambio de obra aprobado',
+          target: newTarget.title,
+          previousValue: `Stock: ${newTarget.stock} u.`,
+          newValue: `Stock: ${newTarget.stock - nextQty} u. (${existing.code})`,
+          approvedBy: approverText,
+        });
+        normalizedOrder = {
+          ...normalizedOrder,
+          bookId: newTarget.id,
+          bookTitle: newTarget.title,
+          unitPrice: newTarget.price,
+          total: Number((nextQty * newTarget.price).toFixed(2)),
+        };
+      } else {
+        pushUndoSnapshot(`Solicitud aprobada (edición ${existing.code})`, 'Ventas');
+      }
+
+      setSalesOrders((prev) =>
+        prev.map((o) => (o.id === normalizedOrder.id ? normalizedOrder : o))
+      );
+      const diff = buildSaleDiff(existing, normalizedOrder);
+      pendingLogs.unshift({
+        area: 'Ventas',
+        action: 'Cambio de venta aprobado',
+        target: existing.code,
+        previousValue: diff?.previousValue ?? req.previousSummary,
+        newValue: `${diff?.newValue ?? req.proposedSummary} · Solicitó: ${req.requestedBy} · Motivo: ${req.reason}`,
+        approvedBy: approverText,
+      });
+      appendAuditLogs(pendingLogs);
+    }
+
+    setSaleRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'Aprobada',
+              reviewedBy: approver.userName,
+              reviewedByRoleLabel: approver.label,
+              reviewedAt,
+            }
+          : r
+      )
+    );
+    return { ok: true };
+  };
+
+  const handleRejectSaleRequest = (
+    requestId: string,
+    rejectionReason: string
+  ): { ok: boolean; error?: string } => {
+    if (activeRole !== 'admin' && activeRole !== 'gerencia') {
+      return {
+        ok: false,
+        error: 'Solo Administración o Gerencia pueden rechazar solicitudes.',
+      };
+    }
+    const trimmed = rejectionReason.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Indica el motivo del rechazo.' };
+    }
+    const req = saleRequests.find((r) => r.id === requestId);
+    if (!req) {
+      return { ok: false, error: 'La solicitud ya no existe.' };
+    }
+    if (req.status !== 'Pendiente') {
+      return { ok: false, error: 'Esta solicitud ya fue revisada.' };
+    }
+    const approver = ROLES[activeRole];
+    const approverText = `Rechazado por ${approver.userName} (${approver.label})`;
+    const reviewedAt = formatAuditTimestamp();
+
+    setSaleRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: 'Rechazada',
+              reviewedBy: approver.userName,
+              reviewedByRoleLabel: approver.label,
+              reviewedAt,
+              rejectionReason: trimmed,
+            }
+          : r
+      )
+    );
+    appendAuditLogs([
+      {
+        area: 'Ventas',
+        action:
+          req.type === 'cancel'
+            ? 'Solicitud de anulación rechazada'
+            : 'Solicitud de cambio rechazada',
+        target: req.saleCode,
+        previousValue: req.previousSummary,
+        newValue: `Rechazada · Solicitó: ${req.requestedBy} · Motivo rechazo: ${trimmed}`,
+        approvedBy: approverText,
+      },
+    ]);
+    return { ok: true };
   };
 
   const handleAddCustomer = (customer: Customer) => {
@@ -950,10 +1446,23 @@ export default function App() {
             nowMs={nowMs}
             books={books}
             salesOrders={salesOrders}
+            saleRequests={saleRequests}
             onRegisterSale={handleRegisterSale}
             onAddManualSale={handleAddManualSale}
             onUpdateSale={handleUpdateSale}
             onCancelSale={handleCancelSale}
+            onCreateSaleRequest={handleCreateSaleRequest}
+            onApproveSaleRequest={handleApproveSaleRequest}
+            onRejectSaleRequest={handleRejectSaleRequest}
+          />
+        );
+      case 'solicitudes':
+        return (
+          <SolicitudesView
+            activeRole={activeRole}
+            saleRequests={saleRequests}
+            onApproveSaleRequest={handleApproveSaleRequest}
+            onRejectSaleRequest={handleRejectSaleRequest}
           />
         );
       case 'clientes':
@@ -1039,7 +1548,8 @@ export default function App() {
 
   const latestUndo = undoStack[0] ?? null;
   const canShowUndoBar = Boolean(
-    latestUndo &&
+    activeRole !== 'ventas' &&
+      latestUndo &&
       !undoBannerDismissed &&
       canModifyRecord(activeRole, latestUndo.createdAt, nowMs)
   );
@@ -1047,6 +1557,13 @@ export default function App() {
     latestUndo && activeRole === 'ventas'
       ? getRemainingEditMinutes(latestUndo.createdAt, nowMs)
       : null;
+
+  const pendingRequestsCount =
+    activeRole === 'ventas'
+      ? saleRequests.filter(
+          (r) => r.status === 'Pendiente' && r.requestedBy === ROLES.ventas.userName
+        ).length
+      : saleRequests.filter((r) => r.status === 'Pendiente').length;
 
   return (
     <AppShell
@@ -1061,6 +1578,7 @@ export default function App() {
       notifications={notifications}
       onMarkAllRead={handleMarkAllRead}
       onNotificationClick={handleNotificationClick}
+      pendingRequestsCount={pendingRequestsCount}
     >
       {renderModule()}
 

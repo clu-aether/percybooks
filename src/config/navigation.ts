@@ -44,6 +44,14 @@ export const NAV_ITEMS: NavItem[] = [
     allowedRoles: ['admin', 'gerencia', 'ventas'],
   },
   {
+    id: 'solicitudes',
+    label: 'Solicitudes',
+    shortLabel: 'Solicitudes',
+    description: 'Solicitudes de cambio de libro, cantidad, forma de pago o anulación de ventas y su aprobación.',
+    group: 'comercial',
+    allowedRoles: ['admin', 'gerencia', 'ventas'],
+  },
+  {
     id: 'clientes',
     label: 'Clientes',
     shortLabel: 'Clientes',
@@ -171,6 +179,7 @@ export const ROLE_PERMISSION_MATRIX: RolePermissionRow[] = [
   { module: 'Inventario', moduleId: 'catalogo', admin: 'Total', gerencia: 'Total', ventas: 'Lectura' },
   { module: 'Compras', moduleId: 'compras', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Ventas', moduleId: 'ventas', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
+  { module: 'Solicitudes', moduleId: 'solicitudes', admin: 'Total', gerencia: 'Total', ventas: 'Lectura' },
   { module: 'Clientes', moduleId: 'clientes', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
   { module: 'Proveedores', moduleId: 'proveedores', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Finanzas', moduleId: 'finanzas', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },

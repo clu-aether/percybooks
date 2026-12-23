@@ -27,6 +27,8 @@ import { StatCard } from '../../components/ui/StatCard';
 import { StatusText, getStatusTone } from '../../components/ui/StatusText';
 import { BookCover } from '../../components/ui/BookCover';
 import { SlideOverForm } from '../../components/ui/SlideOverForm';
+import { SaleConfirmModal } from '../../components/ui/SaleConfirmModal';
+import type { SaleConfirmSummary } from '../../components/ui/SaleConfirmModal';
 
 const WORK_TYPES: NonNullable<Book['workType']>[] = ['Novela', 'Manga', 'Cómic'];
 
@@ -80,6 +82,8 @@ export interface InicioViewProps {
     customer: string;
     dni?: string;
     channel: SalesOrder['channel'];
+    paymentMethod?: string;
+    notes?: string;
   }) => { ok: boolean; error?: string; orderCode?: string; remainingStock?: number };
 }
 
@@ -169,6 +173,18 @@ export function InicioView({
   const [saleCustomer, setSaleCustomer] = useState<string>('');
   const [saleDni, setSaleDni] = useState<string>('');
   const [saleChannel, setSaleChannel] = useState<SalesOrder['channel']>('Tienda física');
+  const [salePaymentMethod, setSalePaymentMethod] = useState<string>('Efectivo');
+  const [saleNotes, setSaleNotes] = useState<string>('');
+  const [pendingSaleConfirm, setPendingSaleConfirm] = useState<{
+    bookId: string;
+    quantity: number;
+    customer: string;
+    dni?: string;
+    channel: SalesOrder['channel'];
+    paymentMethod: string;
+    notes?: string;
+    summary: SaleConfirmSummary;
+  } | null>(null);
   const [saleError, setSaleError] = useState<string | null>(null);
   const saleAutocompleteRef = useRef<HTMLDivElement>(null);
 
@@ -504,13 +520,37 @@ export function InicioView({
       return;
     }
 
-    const result = onRegisterSale({
+    const customer = saleCustomer.trim() || 'Cliente mostrador';
+    const dni = saleDni.trim() || undefined;
+    const notes = saleNotes.trim() || undefined;
+
+    setPendingSaleConfirm({
       bookId: selectedSaleBook.id,
       quantity: qtyNum,
-      customer: saleCustomer.trim() || 'Cliente mostrador',
-      dni: saleDni.trim() || undefined,
+      customer,
+      dni,
       channel: saleChannel,
+      paymentMethod: salePaymentMethod,
+      notes,
+      summary: {
+        bookTitle: selectedSaleBook.title,
+        unitPrice: selectedSaleBook.price,
+        quantity: qtyNum,
+        currentStock: selectedSaleBook.stock,
+        customer,
+        dni,
+        channel: saleChannel,
+        paymentMethod: salePaymentMethod,
+        notes,
+      },
     });
+  };
+
+  const handleConfirmQuickSale = () => {
+    if (!pendingSaleConfirm) return;
+    const { summary, ...payload } = pendingSaleConfirm;
+    const result = onRegisterSale(payload);
+    setPendingSaleConfirm(null);
 
     if (!result.ok) {
       setSaleError(result.error ?? 'No se pudo registrar la venta.');
@@ -523,9 +563,11 @@ export function InicioView({
     setSaleQty('1');
     setSaleCustomer('');
     setSaleDni('');
+    setSalePaymentMethod('Efectivo');
+    setSaleNotes('');
     showFeedback(
       'success',
-      `Venta ${result.orderCode} registrada: se descontaron ${qtyNum} u. de "${selectedSaleBook.title}" (stock restante: ${result.remainingStock} u.).`
+      `Venta ${result.orderCode} registrada: se descontaron ${payload.quantity} u. de "${summary.bookTitle}" (stock restante: ${result.remainingStock} u.).`
     );
   };
 
@@ -1606,7 +1648,7 @@ export function InicioView({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Cantidad vendida *
@@ -1643,6 +1685,21 @@ export function InicioView({
                 <option value="Referido">Referido</option>
               </select>
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Método de pago
+              </label>
+              <select
+                value={salePaymentMethod}
+                onChange={(e) => setSalePaymentMethod(e.target.value)}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none"
+              >
+                <option>Efectivo</option>
+                <option>Yape / Plin</option>
+                <option>Tarjeta</option>
+                <option>Transferencia</option>
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1671,6 +1728,19 @@ export function InicioView({
                 className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              Notas (opcional)
+            </label>
+            <textarea
+              rows={2}
+              value={saleNotes}
+              onChange={(e) => setSaleNotes(e.target.value)}
+              placeholder="Observaciones de la venta..."
+              className="w-full rounded-lg border border-slate-200 p-2.5 text-sm focus:border-[#1E40AF] focus:outline-none"
+            />
           </div>
 
           {/* Live total */}
@@ -1709,11 +1779,18 @@ export function InicioView({
               type="submit"
               className="rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E3A8A]"
             >
-              Registrar venta
+              Revisar y confirmar
             </button>
           </div>
         </form>
       </SlideOverForm>
+
+      <SaleConfirmModal
+        open={Boolean(pendingSaleConfirm)}
+        summary={pendingSaleConfirm?.summary ?? null}
+        onCancel={() => setPendingSaleConfirm(null)}
+        onConfirm={handleConfirmQuickSale}
+      />
     </div>
   );
 }
