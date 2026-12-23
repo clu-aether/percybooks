@@ -10,9 +10,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { DEMO_SUPPLIERS } from '../../data/demoData';
-import { formatCurrency, formatNumber } from '../../lib/formatters';
-import type { Book, Customer, PurchaseOrder, SalesOrder, UserRole } from '../../types/erp';
+import {
+  formatCurrency,
+  formatDateLabel,
+  formatDateWithTime,
+  formatNumber,
+  formatTimeLabel,
+} from '../../lib/formatters';
+import {
+  EDIT_WINDOW_EXPIRED_MESSAGE,
+  canModifyRecord,
+  getRemainingEditMinutes,
+} from '../../lib/editWindow';
+import type { Book, Customer, PurchaseOrder, SalesOrder, Supplier, UserRole } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { FilterBar } from '../../components/ui/FilterBar';
@@ -22,11 +32,7 @@ import { StatusText, getStatusTone } from '../../components/ui/StatusText';
 import { SlideOverForm } from '../../components/ui/SlideOverForm';
 
 function todayLabel(): string {
-  return new Intl.DateTimeFormat('es-PE', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date());
+  return formatDateLabel();
 }
 
 function addDaysLabel(days: number): string {
@@ -265,11 +271,14 @@ function CancelSaleDialog({
  * COMPRAS
  * ==========================================================================*/
 export interface ComprasViewProps {
+  activeRole: UserRole;
+  nowMs?: number;
   books: Book[];
+  suppliers: Supplier[];
   purchases: PurchaseOrder[];
   onAddPurchase: (order: PurchaseOrder) => void;
-  onUpdatePurchase: (order: PurchaseOrder) => void;
-  onDeletePurchase: (id: string) => void;
+  onUpdatePurchase: (order: PurchaseOrder) => { ok: boolean; error?: string };
+  onDeletePurchase: (id: string) => { ok: boolean; error?: string };
 }
 
 interface PurchaseFormState {
@@ -277,6 +286,7 @@ interface PurchaseFormState {
   bookId: string;
   supplier: string;
   date: string;
+  time: string;
   expectedDate: string;
   itemsCount: string;
   total: string;
@@ -314,12 +324,17 @@ function formatWorkSubLabel(book?: Book): string {
 }
 
 export function ComprasView({
+  activeRole,
+  nowMs = Date.now(),
   books,
+  suppliers,
   purchases,
   onAddPurchase,
   onUpdatePurchase,
   onDeletePurchase,
 }: ComprasViewProps) {
+  const canModifyPurchase = (order: PurchaseOrder) =>
+    canModifyRecord(activeRole, order.createdAt, nowMs);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('Todas');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -336,8 +351,9 @@ export function ComprasView({
   const [form, setForm] = useState<PurchaseFormState>({
     code: '',
     bookId: '',
-    supplier: DEMO_SUPPLIERS[0]?.name ?? '',
+    supplier: suppliers[0]?.name ?? '',
     date: todayLabel(),
+    time: formatTimeLabel(),
     expectedDate: addDaysLabel(7),
     itemsCount: '10',
     total: '0.00',
@@ -397,6 +413,7 @@ export function ComprasView({
       bookId: '',
       supplier: '',
       date: todayLabel(),
+      time: formatTimeLabel(),
       expectedDate: addDaysLabel(7),
       itemsCount: '10',
       total: '0.00',
@@ -407,6 +424,10 @@ export function ComprasView({
   };
 
   const openEdit = (order: PurchaseOrder) => {
+    if (!canModifyRecord(activeRole, order.createdAt, Date.now())) {
+      setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
+      return;
+    }
     setSelectedOrder(null);
     setEditingOrder(order);
     setFormError('');
@@ -418,6 +439,7 @@ export function ComprasView({
       bookId: order.bookId ?? '',
       supplier: order.supplier,
       date: order.date,
+      time: order.time ?? formatTimeLabel(),
       expectedDate: order.expectedDate,
       itemsCount: String(order.itemsCount),
       total: linked ? (order.itemsCount * linked.cost).toFixed(2) : order.total.toFixed(2),
@@ -467,6 +489,10 @@ export function ComprasView({
     const computedTotal = Number((itemsCount * unitCost).toFixed(2));
 
     if (editingOrder) {
+      if (!canModifyRecord(activeRole, editingOrder.createdAt, Date.now())) {
+        setFormError(EDIT_WINDOW_EXPIRED_MESSAGE);
+        return;
+      }
       const updated: PurchaseOrder = {
         ...editingOrder,
         code,
@@ -475,28 +501,36 @@ export function ComprasView({
         unitCost,
         supplier,
         date: form.date.trim() || editingOrder.date,
+        time: form.time.trim() || editingOrder.time || formatTimeLabel(),
         expectedDate: form.expectedDate.trim() || editingOrder.expectedDate,
         itemsCount,
         total: computedTotal,
         status: form.status,
         notes: form.notes.trim() || undefined,
       };
-      onUpdatePurchase(updated);
+      const res = onUpdatePurchase(updated);
+      if (!res.ok) {
+        setFormError(res.error ?? 'No se pudo actualizar la orden.');
+        return;
+      }
       setFeedback({ type: 'success', message: `Orden de compra ${updated.code} actualizada.` });
     } else {
+      const createdAt = Date.now();
       const created: PurchaseOrder = {
-        id: `po-local-${Date.now()}`,
+        id: `po-local-${createdAt}`,
         code,
         bookId: selectedBook.id,
         bookTitle: selectedBook.title,
         unitCost,
         supplier,
         date: form.date.trim() || todayLabel(),
+        time: form.time.trim() || formatTimeLabel(new Date(createdAt)),
         expectedDate: form.expectedDate.trim() || addDaysLabel(7),
         itemsCount,
         total: computedTotal,
         status: form.status,
         notes: form.notes.trim() || undefined,
+        createdAt,
       };
       onAddPurchase(created);
       setFeedback({
@@ -511,7 +545,17 @@ export function ComprasView({
 
   const confirmDelete = () => {
     if (!pendingDelete) return;
-    onDeletePurchase(pendingDelete.id);
+    if (!canModifyRecord(activeRole, pendingDelete.createdAt, Date.now())) {
+      setPendingDelete(null);
+      setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
+      return;
+    }
+    const res = onDeletePurchase(pendingDelete.id);
+    if (!res.ok) {
+      setPendingDelete(null);
+      setFeedback({ type: 'error', message: res.error ?? 'No se pudo eliminar la orden.' });
+      return;
+    }
     if (selectedOrder?.id === pendingDelete.id) setSelectedOrder(null);
     setFeedback({
       type: 'success',
@@ -565,7 +609,19 @@ export function ComprasView({
       },
     },
     { key: 'supplier', header: 'Proveedor / Editorial', render: (r) => <span className="text-slate-700">{r.supplier}</span> },
-    { key: 'expected', header: 'Llegada est.', render: (r) => <span className="text-xs text-slate-600">{r.expectedDate}</span> },
+    {
+      key: 'date',
+      header: 'Fecha y hora',
+      className: 'whitespace-nowrap',
+      render: (r) => (
+        <div>
+          <div className="font-mono text-xs text-slate-700 tabular-nums">{r.date}</div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+            {r.time || '—'} · ETA {r.expectedDate}
+          </div>
+        </div>
+      ),
+    },
     { key: 'items', header: 'Ejemp.', align: 'right', render: (r) => <span className="font-mono">{formatNumber(r.itemsCount)}</span> },
     { key: 'total', header: 'Total', align: 'right', render: (r) => <span className="font-mono font-medium text-slate-900">{formatCurrency(r.total)}</span> },
     { key: 'status', header: 'Estado', render: (r) => <StatusText label={r.status} tone={getStatusTone(r.status)} /> },
@@ -573,34 +629,39 @@ export function ComprasView({
       key: 'actions',
       header: 'Acciones',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openEdit(r);
-            }}
-            aria-label={`Editar orden ${r.code}`}
-            title="Editar orden"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF]"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPendingDelete(r);
-            }}
-            aria-label={`Eliminar orden ${r.code}`}
-            title="Eliminar orden"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      ),
+      render: (r) => {
+        const editable = canModifyPurchase(r);
+        return (
+          <div className="inline-flex items-center justify-end gap-1">
+            <button
+              type="button"
+              disabled={!editable}
+              onClick={(e) => {
+                e.stopPropagation();
+                openEdit(r);
+              }}
+              aria-label={`Editar orden ${r.code}`}
+              title={editable ? 'Editar orden' : 'Plazo de 10 min vencido · Solo Administración o Gerencia'}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!editable}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPendingDelete(r);
+              }}
+              aria-label={`Eliminar orden ${r.code}`}
+              title={editable ? 'Eliminar orden' : 'Plazo de 10 min vencido · Solo Administración o Gerencia'}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -717,8 +778,10 @@ export function ComprasView({
                       <p className="mt-0.5 font-semibold text-slate-900">{selectedOrder.supplier}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500">Fecha de emisión</p>
-                      <p className="mt-0.5 font-medium text-slate-900">{selectedOrder.date}</p>
+                      <p className="text-xs text-slate-500">Fecha y hora de emisión</p>
+                      <p className="mt-0.5 font-mono text-xs font-medium text-slate-900 tabular-nums">
+                        {formatDateWithTime(selectedOrder.date, selectedOrder.time)}
+                      </p>
                     </div>
                     <div>
                       <p className="text-xs text-slate-500">Llegada estimada</p>
@@ -759,19 +822,32 @@ export function ComprasView({
               )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-6 py-3.5">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(selectedOrder)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Eliminar</span>
-              </button>
+              <div className="flex flex-col gap-1">
+                {activeRole === 'ventas' && (
+                  <p className="text-[11px] text-slate-500">
+                    {canModifyPurchase(selectedOrder)
+                      ? `Editable por ${getRemainingEditMinutes(selectedOrder.createdAt, nowMs)} min más.`
+                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia.'}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={!canModifyPurchase(selectedOrder)}
+                  title={!canModifyPurchase(selectedOrder) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
+                  onClick={() => setPendingDelete(selectedOrder)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Eliminar</span>
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={!canModifyPurchase(selectedOrder)}
+                  title={!canModifyPurchase(selectedOrder) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
                   onClick={() => openEdit(selectedOrder)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Editar orden</span>
@@ -914,13 +990,13 @@ export function ComprasView({
               className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
             />
             <datalist id="percybooks-suppliers">
-              {DEMO_SUPPLIERS.map((s) => (
+              {suppliers.map((s) => (
                 <option key={s.id} value={s.name} />
               ))}
             </datalist>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Fecha de emisión</label>
               <input
@@ -929,6 +1005,15 @@ export function ComprasView({
                 onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
                 placeholder="Ej. 22 dic 2026"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Hora</label>
+              <input
+                type="time"
+                value={form.time}
+                onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
               />
             </div>
             <div>
@@ -1032,6 +1117,7 @@ export function ComprasView({
  * ==========================================================================*/
 export interface VentasViewProps {
   activeRole: UserRole;
+  nowMs?: number;
   books: Book[];
   salesOrders: SalesOrder[];
   onRegisterSale: (payload: {
@@ -1043,6 +1129,8 @@ export interface VentasViewProps {
     paymentMethod?: string;
     status?: SalesOrder['status'];
     notes?: string;
+    date?: string;
+    time?: string;
   }) => { ok: boolean; error?: string; orderCode?: string; remainingStock?: number };
   onAddManualSale: (order: SalesOrder) => void;
   onUpdateSale: (order: SalesOrder) => { ok: boolean; error?: string };
@@ -1059,6 +1147,7 @@ interface SaleFormState {
   channel: SalesOrder['channel'];
   paymentMethod: string;
   date: string;
+  time: string;
   itemsCount: string;
   total: string;
   status: SalesOrder['status'];
@@ -1067,6 +1156,7 @@ interface SaleFormState {
 
 export function VentasView({
   activeRole,
+  nowMs = Date.now(),
   books,
   salesOrders,
   onRegisterSale,
@@ -1074,7 +1164,8 @@ export function VentasView({
   onUpdateSale,
   onCancelSale,
 }: VentasViewProps) {
-  const canCancelSales = activeRole !== 'ventas';
+  const canModifySale = (sale: SalesOrder) =>
+    sale.status !== 'Anulada' && canModifyRecord(activeRole, sale.createdAt, nowMs);
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('Todos');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1095,6 +1186,7 @@ export function VentasView({
     channel: 'Tienda física',
     paymentMethod: 'Efectivo',
     date: todayLabel(),
+    time: formatTimeLabel(),
     itemsCount: '1',
     total: '0.00',
     status: 'Entregado',
@@ -1126,6 +1218,21 @@ export function VentasView({
     [books, form.bookId]
   );
 
+  const isSameOriginalBook = Boolean(
+    editingSale && editingSale.bookId && selectedBook && selectedBook.id === editingSale.bookId
+  );
+
+  const effectiveUnitPrice = useMemo(() => {
+    if (!selectedBook) return 0;
+    if (editingSale && editingSale.bookId && selectedBook.id === editingSale.bookId) {
+      if (editingSale.unitPrice !== undefined) return editingSale.unitPrice;
+      if (editingSale.itemsCount > 0) {
+        return Number((editingSale.total / editingSale.itemsCount).toFixed(2));
+      }
+    }
+    return selectedBook.price;
+  }, [editingSale, selectedBook]);
+
   const matchingBooks = useMemo(() => {
     const q = bookQuery.trim().toLowerCase();
     const list = !q
@@ -1151,6 +1258,7 @@ export function VentasView({
       channel: 'Tienda física',
       paymentMethod: 'Efectivo',
       date: todayLabel(),
+      time: formatTimeLabel(),
       itemsCount: '1',
       total: '0.00',
       status: 'Entregado',
@@ -1161,6 +1269,10 @@ export function VentasView({
 
   const openEdit = (sale: SalesOrder) => {
     if (sale.status === 'Anulada') return;
+    if (!canModifyRecord(activeRole, sale.createdAt, Date.now())) {
+      setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
+      return;
+    }
     setSelectedSale(null);
     setEditingSale(sale);
     setFormError('');
@@ -1174,6 +1286,7 @@ export function VentasView({
       channel: sale.channel,
       paymentMethod: sale.paymentMethod ?? 'Efectivo',
       date: sale.date,
+      time: sale.time ?? formatTimeLabel(),
       itemsCount: String(sale.itemsCount),
       total: sale.total.toFixed(2),
       status: sale.status,
@@ -1184,10 +1297,18 @@ export function VentasView({
 
   const handleSelectBook = (book: Book) => {
     const qty = Math.max(1, Math.floor(Number(form.itemsCount) || 1));
+    const unitPrice =
+      editingSale && editingSale.bookId && book.id === editingSale.bookId
+        ? editingSale.unitPrice !== undefined
+          ? editingSale.unitPrice
+          : editingSale.itemsCount > 0
+            ? Number((editingSale.total / editingSale.itemsCount).toFixed(2))
+            : book.price
+        : book.price;
     setForm((f) => ({
       ...f,
       bookId: book.id,
-      total: (qty * book.price).toFixed(2),
+      total: (qty * unitPrice).toFixed(2),
     }));
     setBookQuery(book.title);
     setBookDropdownOpen(false);
@@ -1213,19 +1334,24 @@ export function VentasView({
       return;
     }
 
-    const computedTotal = Number((qty * selectedBook.price).toFixed(2));
+    const computedTotal = Number((qty * effectiveUnitPrice).toFixed(2));
 
     if (editingSale) {
+      if (!canModifyRecord(activeRole, editingSale.createdAt, Date.now())) {
+        setFormError(EDIT_WINDOW_EXPIRED_MESSAGE);
+        return;
+      }
       const result = onUpdateSale({
         ...editingSale,
         bookId: selectedBook.id,
-        bookTitle: selectedBook.title,
-        unitPrice: selectedBook.price,
+        bookTitle: isSameOriginalBook ? editingSale.bookTitle ?? selectedBook.title : selectedBook.title,
+        unitPrice: effectiveUnitPrice,
         customer,
         dni,
         channel: form.channel,
         paymentMethod: form.paymentMethod,
         date: form.date.trim() || editingSale.date,
+        time: form.time.trim() || editingSale.time || formatTimeLabel(),
         itemsCount: qty,
         total: computedTotal,
         status: form.status,
@@ -1250,6 +1376,8 @@ export function VentasView({
       paymentMethod: form.paymentMethod,
       status: form.status,
       notes: form.notes.trim() || undefined,
+      date: form.date.trim() || undefined,
+      time: form.time.trim() || undefined,
     });
     if (!result.ok) {
       setFormError(result.error ?? 'No se pudo registrar la venta.');
@@ -1265,8 +1393,8 @@ export function VentasView({
 
   const confirmCancelSale = (reason: string): { ok: boolean; error?: string } => {
     if (!pendingCancel) return { ok: false, error: 'No hay venta seleccionada.' };
-    if (!canCancelSales) {
-      return { ok: false, error: 'El rol Ventas no tiene permiso para anular ventas.' };
+    if (!canModifyRecord(activeRole, pendingCancel.createdAt, Date.now())) {
+      return { ok: false, error: EDIT_WINDOW_EXPIRED_MESSAGE };
     }
     const res = onCancelSale(pendingCancel.id, reason);
     if (!res.ok) {
@@ -1346,6 +1474,17 @@ export function VentasView({
         </div>
       ),
     },
+    {
+      key: 'date',
+      header: 'Fecha y hora',
+      className: 'whitespace-nowrap',
+      render: (r) => (
+        <div>
+          <div className="font-mono text-xs text-slate-700 tabular-nums">{r.date}</div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">{r.time || '—'}</div>
+        </div>
+      ),
+    },
     { key: 'channel', header: 'Canal', render: (r) => <span className="text-slate-600">{r.channel}</span> },
     { key: 'items', header: 'Ejemp.', align: 'right', render: (r) => <span className="font-mono">{formatNumber(r.itemsCount)}</span> },
     { key: 'total', header: 'Total', align: 'right', render: (r) => <span className={`font-mono font-medium ${r.status === 'Anulada' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>{formatCurrency(r.total)}</span> },
@@ -1354,42 +1493,61 @@ export function VentasView({
       key: 'actions',
       header: 'Acciones',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-1">
-          {r.status !== 'Anulada' ? (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openEdit(r);
-                }}
-                aria-label={`Editar venta ${r.code}`}
-                title="Editar venta"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF]"
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              {canCancelSales && (
+      render: (r: SalesOrder) => {
+        const withinWindow = canModifyRecord(activeRole, r.createdAt, nowMs);
+        const remainingMins =
+          activeRole === 'ventas' && withinWindow
+            ? getRemainingEditMinutes(r.createdAt, nowMs)
+            : null;
+        return (
+          <div className="inline-flex items-center justify-end gap-1">
+            {r.status !== 'Anulada' ? (
+              <>
                 <button
                   type="button"
+                  disabled={!withinWindow}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEdit(r);
+                  }}
+                  aria-label={`Editar venta ${r.code}`}
+                  title={
+                    withinWindow
+                      ? remainingMins !== null
+                        ? `Editar venta (${remainingMins} min restantes)`
+                        : 'Editar venta'
+                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                  }
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!withinWindow}
                   onClick={(e) => {
                     e.stopPropagation();
                     setPendingCancel(r);
                   }}
                   aria-label={`Anular venta ${r.code}`}
-                  title="Anular venta"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                  title={
+                    withinWindow
+                      ? remainingMins !== null
+                        ? `Anular venta (${remainingMins} min restantes)`
+                        : 'Anular venta'
+                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                  }
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-              )}
-            </>
-          ) : (
-            <span className="text-[11px] text-slate-400">Conservada</span>
-          )}
-        </div>
-      ),
+              </>
+            ) : (
+              <span className="text-[11px] text-slate-400">Conservada</span>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -1408,9 +1566,9 @@ export function VentasView({
         meta="Comercialización"
         title="Ventas y pedidos"
         description={
-          canCancelSales
-            ? 'Registra, edita o anula ventas minoristas conservando el historial y el motivo. Al anular, el stock se restablece automáticamente.'
-            : 'Registra y consulta ventas minoristas. Para anular una venta solicita autorización de Administración o Gerencia.'
+          activeRole === 'ventas'
+            ? 'Registra ventas minoristas y consulta tus pedidos. Puedes editar o anular ventas recién registradas durante los primeros 10 minutos.'
+            : 'Registra, edita o anula ventas minoristas conservando el historial y el motivo. Al anular, el stock se restablece automáticamente.'
         }
         actions={
           <button
@@ -1449,6 +1607,7 @@ export function VentasView({
           { value: 'Tienda física', label: 'Tienda física' },
           { value: 'WhatsApp', label: 'WhatsApp' },
           { value: 'Web', label: 'Web' },
+          { value: 'Referido', label: 'Referido' },
           {
             value: 'Anuladas',
             label: voidedCount > 0 ? `Anuladas (${voidedCount})` : 'Anuladas',
@@ -1463,9 +1622,9 @@ export function VentasView({
         rows={filtered}
         onRowClick={(row) => setSelectedSale(row)}
         footerSummary={
-          canCancelSales
-            ? 'Haz clic en una venta para ver detalles, editarla o anularla dejando registrado el motivo.'
-            : 'Haz clic en una venta para ver sus detalles o editar una venta vigente.'
+          activeRole === 'ventas'
+            ? 'Haz clic en una venta para ver sus detalles. Puedes editar o anular ventas recién creadas durante los primeros 10 minutos.'
+            : 'Haz clic en una venta para ver detalles, editarla o anularla dejando registrado el motivo.'
         }
       />
 
@@ -1530,8 +1689,10 @@ export function VentasView({
                       <p className="mt-0.5 text-slate-900">{selectedSale.channel}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500">Fecha</p>
-                      <p className="mt-0.5 text-slate-900">{selectedSale.date}</p>
+                      <p className="text-xs text-slate-500">Fecha y hora</p>
+                      <p className="mt-0.5 font-mono text-xs text-slate-900 tabular-nums">
+                        {formatDateWithTime(selectedSale.date, selectedSale.time)}
+                      </p>
                     </div>
                     <div>
                       <p className="text-xs text-slate-500">Método de pago</p>
@@ -1561,6 +1722,12 @@ export function VentasView({
                         <StatusText label={selectedSale.status} tone={getStatusTone(selectedSale.status)} />
                       </div>
                     </div>
+                    {selectedSale.seller && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-slate-500">Vendedor</p>
+                        <p className="mt-0.5 text-slate-900">{selectedSale.seller}</p>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1585,24 +1752,35 @@ export function VentasView({
               )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-6 py-3.5">
-              <div>
-                {canCancelSales && selectedSale.status !== 'Anulada' && (
+              <div className="flex flex-col gap-1">
+                {selectedSale.status !== 'Anulada' && (
                   <button
                     type="button"
+                    disabled={!canModifySale(selectedSale)}
+                    title={!canModifySale(selectedSale) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
                     onClick={() => setPendingCancel(selectedSale)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                    className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Anular venta</span>
                   </button>
+                )}
+                {activeRole === 'ventas' && selectedSale.status !== 'Anulada' && (
+                  <span className="text-[11px] text-slate-500">
+                    {canModifySale(selectedSale)
+                      ? `Editable/anulable por ${getRemainingEditMinutes(selectedSale.createdAt, nowMs)} min más.`
+                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia.'}
+                  </span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 {selectedSale.status !== 'Anulada' && (
                   <button
                     type="button"
+                    disabled={!canModifySale(selectedSale)}
+                    title={!canModifySale(selectedSale) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
                     onClick={() => openEdit(selectedSale)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Editar venta</span>
@@ -1632,7 +1810,7 @@ export function VentasView({
         subtitle={
           editingSale
             ? 'Corrige los datos del pedido. Si está vinculado a un libro, el stock se ajustará.'
-            : 'Selecciona un libro para descontar stock automáticamente o ingresa el monto manualmente.'
+            : 'Selecciona una obra del inventario para calcular el total y descontar stock automáticamente.'
         }
       >
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -1703,7 +1881,8 @@ export function VentasView({
             )}
             {selectedBook && (
               <p className="mt-1 text-[11px] text-slate-500">
-                P. venta registrado: <strong className="font-mono text-slate-800">{formatCurrency(selectedBook.price)}</strong> c/u · Stock: {selectedBook.stock} u.
+                {isSameOriginalBook ? 'Precio original conservado: ' : 'P. venta registrado: '}
+                <strong className="font-mono text-slate-800">{formatCurrency(effectiveUnitPrice)}</strong> c/u · Stock: {selectedBook.stock} u.
               </p>
             )}
           </div>
@@ -1721,7 +1900,7 @@ export function VentasView({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">DNI (opcional)</label>
               <input
@@ -1742,6 +1921,15 @@ export function VentasView({
                 value={form.date}
                 onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Hora</label>
+              <input
+                type="time"
+                value={form.time}
+                onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
               />
             </div>
           </div>
@@ -1791,7 +1979,7 @@ export function VentasView({
                   setForm((f) => ({
                     ...f,
                     itemsCount: nextQty,
-                    total: selectedBook ? (qtyNum * selectedBook.price).toFixed(2) : f.total,
+                    total: selectedBook ? (qtyNum * effectiveUnitPrice).toFixed(2) : f.total,
                   }));
                 }}
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
@@ -1804,7 +1992,7 @@ export function VentasView({
                 readOnly
                 value={
                   selectedBook
-                    ? formatCurrency(Math.max(0, Math.floor(Number(form.itemsCount) || 0)) * selectedBook.price)
+                    ? formatCurrency(Math.max(0, Math.floor(Number(form.itemsCount) || 0)) * effectiveUnitPrice)
                     : 'S/ 0.00'
                 }
                 className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm font-semibold text-slate-800"
@@ -1874,10 +2062,12 @@ export function VentasView({
  * CLIENTES
  * ==========================================================================*/
 export interface ClientesViewProps {
+  activeRole: UserRole;
+  nowMs?: number;
   customers: Customer[];
   onAddCustomer: (customer: Customer) => void;
-  onUpdateCustomer: (customer: Customer) => void;
-  onDeleteCustomer: (id: string) => void;
+  onUpdateCustomer: (customer: Customer) => { ok: boolean; error?: string };
+  onDeleteCustomer: (id: string) => { ok: boolean; error?: string };
 }
 
 interface CustomerFormState {
@@ -1895,11 +2085,15 @@ interface CustomerFormState {
 }
 
 export function ClientesView({
+  activeRole,
+  nowMs = Date.now(),
   customers,
   onAddCustomer,
   onUpdateCustomer,
   onDeleteCustomer,
 }: ClientesViewProps) {
+  const canModifyCustomer = (customer: Customer) =>
+    canModifyRecord(activeRole, customer.createdAt, nowMs);
   const [search, setSearch] = useState('');
   const [segment, setSegment] = useState('Todos');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1952,6 +2146,10 @@ export function ClientesView({
   };
 
   const openEdit = (customer: Customer) => {
+    if (!canModifyRecord(activeRole, customer.createdAt, Date.now())) {
+      setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
+      return;
+    }
     setSelectedCustomer(null);
     setEditingCustomer(customer);
     setFormError('');
@@ -1985,6 +2183,10 @@ export function ClientesView({
     const balanceDue = Math.max(0, Number(String(form.balanceDue).replace(',', '.')) || 0);
 
     if (editingCustomer) {
+      if (!canModifyRecord(activeRole, editingCustomer.createdAt, Date.now())) {
+        setFormError(EDIT_WINDOW_EXPIRED_MESSAGE);
+        return;
+      }
       const updated: Customer = {
         ...editingCustomer,
         name: fullName,
@@ -2001,11 +2203,16 @@ export function ClientesView({
         balanceDue: Number(balanceDue.toFixed(2)),
         status: form.status,
       };
-      onUpdateCustomer(updated);
+      const res = onUpdateCustomer(updated);
+      if (!res.ok) {
+        setFormError(res.error ?? 'No se pudo actualizar el cliente.');
+        return;
+      }
       setFeedback({ type: 'success', message: `Datos de ${fullName} actualizados.` });
     } else {
+      const createdAt = Date.now();
       const created: Customer = {
-        id: `cli-local-${Date.now()}`,
+        id: `cli-local-${createdAt}`,
         name: fullName,
         firstName,
         lastName,
@@ -2020,6 +2227,7 @@ export function ClientesView({
         balanceDue: Number(balanceDue.toFixed(2)),
         status: form.status,
         purchaseHistory: [],
+        createdAt,
       };
       onAddCustomer(created);
       setFeedback({ type: 'success', message: `Cliente ${fullName} registrado.` });
@@ -2031,7 +2239,20 @@ export function ClientesView({
 
   const confirmDelete = () => {
     if (!pendingDelete) return;
-    onDeleteCustomer(pendingDelete.id);
+    if (!canModifyRecord(activeRole, pendingDelete.createdAt, Date.now())) {
+      setPendingDelete(null);
+      setFeedback({ type: 'error', message: EDIT_WINDOW_EXPIRED_MESSAGE });
+      return;
+    }
+    const res = onDeleteCustomer(pendingDelete.id);
+    if (!res.ok) {
+      setPendingDelete(null);
+      setFeedback({
+        type: 'error',
+        message: res.error ?? 'No se pudo eliminar el cliente.',
+      });
+      return;
+    }
     if (selectedCustomer?.id === pendingDelete.id) setSelectedCustomer(null);
     setFeedback({ type: 'success', message: `Cliente ${pendingDelete.name} eliminado.` });
     setPendingDelete(null);
@@ -2088,35 +2309,52 @@ export function ClientesView({
     {
       key: 'actions',
       header: 'Acciones',
-      align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openEdit(r);
-            }}
-            aria-label={`Editar cliente ${r.name}`}
-            title="Editar cliente"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF]"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPendingDelete(r);
-            }}
-            aria-label={`Eliminar cliente ${r.name}`}
-            title="Eliminar cliente"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      ),
+      align: 'right' as const,
+      render: (r: Customer) => {
+        const editable = canModifyCustomer(r);
+        return (
+          <div className="inline-flex items-center justify-end gap-1">
+            <button
+              type="button"
+              disabled={!editable}
+              onClick={(e) => {
+                e.stopPropagation();
+                openEdit(r);
+              }}
+              aria-label={`Editar cliente ${r.name}`}
+              title={
+                editable
+                  ? activeRole === 'ventas'
+                    ? `Editar cliente (${getRemainingEditMinutes(r.createdAt, nowMs)} min restantes)`
+                    : 'Editar cliente'
+                  : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+              }
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!editable}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPendingDelete(r);
+              }}
+              aria-label={`Eliminar cliente ${r.name}`}
+              title={
+                editable
+                  ? activeRole === 'ventas'
+                    ? `Eliminar / deshacer cliente (${getRemainingEditMinutes(r.createdAt, nowMs)} min restantes)`
+                    : 'Eliminar cliente'
+                  : 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+              }
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -2125,7 +2363,11 @@ export function ClientesView({
       <PageHeader
         meta="Comercialización"
         title="Clientes"
-        description="Registro de personas naturales y lectores habituales de PercyBooks. Haz clic en cualquier cliente para ver, editar o eliminar su ficha."
+        description={
+          activeRole === 'ventas'
+            ? 'Registro de personas naturales y lectores habituales de PercyBooks. Puedes editar o eliminar clientes recién creados durante los primeros 10 minutos.'
+            : 'Registro de personas naturales y lectores habituales de PercyBooks. Haz clic en cualquier cliente para ver, editar o eliminar su ficha.'
+        }
         actions={
           <button
             type="button"
@@ -2165,7 +2407,11 @@ export function ClientesView({
         columns={columns}
         rows={filtered}
         onRowClick={(row) => setSelectedCustomer(row)}
-        footerSummary="Haz clic en un cliente para ver sus datos, editarlo o eliminarlo (demo)."
+        footerSummary={
+          activeRole === 'ventas'
+            ? 'Haz clic en un cliente para ver sus datos. Puedes editar o eliminar clientes recién creados durante los primeros 10 minutos.'
+            : 'Haz clic en un cliente para ver sus datos, editarlo o eliminarlo (demo).'
+        }
       />
 
       {/* Customer Detail Modal */}
@@ -2291,7 +2537,7 @@ export function ClientesView({
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50/75">
                             <th className="px-4 py-2.5 text-xs font-semibold text-slate-600">Pedido</th>
-                            <th className="px-4 py-2.5 text-xs font-semibold text-slate-600">Fecha</th>
+                            <th className="px-4 py-2.5 text-xs font-semibold text-slate-600">Fecha y hora</th>
                             <th className="px-4 py-2.5 text-right text-xs font-semibold text-slate-600">Ejemplares</th>
                             <th className="px-4 py-2.5 text-right text-xs font-semibold text-slate-600">Importe</th>
                             <th className="px-4 py-2.5 text-xs font-semibold text-slate-600">Estado</th>
@@ -2303,7 +2549,9 @@ export function ClientesView({
                               <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-900">
                                 {item.orderCode}
                               </td>
-                              <td className="px-4 py-2.5 text-xs text-slate-600">{item.date}</td>
+                              <td className="px-4 py-2.5 whitespace-nowrap font-mono text-xs text-slate-600 tabular-nums">
+                                {formatDateWithTime(item.date, item.time)}
+                              </td>
                               <td className="px-4 py-2.5 text-right font-mono text-xs text-slate-700">
                                 {formatNumber(item.itemsCount)}
                               </td>
@@ -2325,19 +2573,32 @@ export function ClientesView({
 
             {/* Footer with Edit & Delete */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-6 py-3.5">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(selectedCustomer)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Eliminar cliente</span>
-              </button>
+              <div className="flex flex-col gap-1">
+                {activeRole === 'ventas' && (
+                  <p className="text-[11px] text-slate-500">
+                    {canModifyCustomer(selectedCustomer)
+                      ? `Editable por ${getRemainingEditMinutes(selectedCustomer.createdAt, nowMs)} min más.`
+                      : 'Plazo de 10 min vencido · Solo Administración o Gerencia.'}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={!canModifyCustomer(selectedCustomer)}
+                  title={!canModifyCustomer(selectedCustomer) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
+                  onClick={() => setPendingDelete(selectedCustomer)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Eliminar cliente</span>
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={!canModifyCustomer(selectedCustomer)}
+                  title={!canModifyCustomer(selectedCustomer) ? 'Plazo de 10 min vencido · Solo Administración o Gerencia' : undefined}
                   onClick={() => openEdit(selectedCustomer)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Editar cliente</span>
@@ -2345,7 +2606,7 @@ export function ClientesView({
                 <button
                   type="button"
                   onClick={() => setSelectedCustomer(null)}
-                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Cerrar
                 </button>

@@ -16,7 +16,7 @@ import {
   DEMO_SALES_MONTHLY,
   DEMO_TOP_BOOKS,
 } from '../../data/demoData';
-import { formatCurrency, formatNumber } from '../../lib/formatters';
+import { formatCurrency, formatDateWithTime, formatNumber } from '../../lib/formatters';
 import type { Book, ModuleId, SalesOrder } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
@@ -60,7 +60,7 @@ export function DashboardView({
       render: (row) => (
         <div>
           <div className="font-medium text-slate-900">{row.customer}</div>
-          <div className="text-xs text-slate-500">{row.channel} · {row.date}</div>
+          <div className="text-xs text-slate-500 tabular-nums">{row.channel} · {formatDateWithTime(row.date, row.time)}</div>
         </div>
       ),
     },

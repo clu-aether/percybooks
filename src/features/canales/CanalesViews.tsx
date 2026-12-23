@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MessageSquare, Sparkles, Clock } from 'lucide-react';
 import { DEMO_SHIPMENTS } from '../../data/demoData';
+import { formatDateWithTime } from '../../lib/formatters';
 import type { Shipment } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
@@ -38,7 +39,7 @@ export function LogisticaView() {
     { key: 'customer', header: 'Destinatario', render: (r) => <span className="font-medium text-slate-900">{r.customer}</span> },
     { key: 'dest', header: 'Destino / Operador', render: (r) => (<div><div>{r.destination}</div><div className="text-xs text-slate-500">{r.carrier}</div></div>) },
     { key: 'packages', header: 'Cajas', align: 'right', render: (r) => <span className="font-mono">{r.packages}</span> },
-    { key: 'dates', header: 'Despacho / ETA', render: (r) => <span className="text-xs text-slate-600">{r.dispatchDate} · {r.eta}</span> },
+    { key: 'dates', header: 'Despacho / ETA', render: (r) => <div className="whitespace-nowrap"><div className="font-mono text-xs text-slate-700 tabular-nums">{formatDateWithTime(r.dispatchDate, r.time)}</div><div className="text-[11px] text-slate-500">ETA: {r.eta}</div></div> },
     { key: 'status', header: 'Estado', render: (r) => <StatusText label={r.status} tone={getStatusTone(r.status)} /> },
   ];
 

@@ -14,7 +14,7 @@ import {
   DEMO_INVOICES,
   DEMO_RECEIVABLES,
 } from '../../data/demoData';
-import { formatCurrency } from '../../lib/formatters';
+import { formatCurrency, formatDateWithTime } from '../../lib/formatters';
 import type { FinanceMovement, InvoiceRecord, Receivable } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
@@ -25,7 +25,7 @@ import { StatusText, getStatusTone } from '../../components/ui/StatusText';
 
 export function FinanzasView() {
   const columns: ColumnDef<FinanceMovement>[] = [
-    { key: 'date', header: 'Fecha', render: (r) => <span className="text-xs text-slate-600">{r.date}</span> },
+    { key: 'date', header: 'Fecha y hora', className: 'whitespace-nowrap', render: (r) => <span className="font-mono text-xs text-slate-600 tabular-nums">{formatDateWithTime(r.date, r.time)}</span> },
     {
       key: 'concept',
       header: 'Concepto',
@@ -111,7 +111,7 @@ export function CuentasPorCobrarView() {
   const columns: ColumnDef<Receivable>[] = [
     { key: 'invoice', header: 'Comprobante', render: (r) => <span className="font-mono text-xs font-medium text-slate-900">{r.invoiceCode}</span> },
     { key: 'customer', header: 'Cliente', render: (r) => <span className="font-medium text-slate-900">{r.customer}</span> },
-    { key: 'dates', header: 'Emisión / Vence', render: (r) => <span className="text-xs text-slate-600">{r.issueDate} · {r.dueDate}</span> },
+    { key: 'dates', header: 'Emisión / Vence', render: (r) => <div className="whitespace-nowrap"><div className="font-mono text-xs text-slate-700 tabular-nums">{formatDateWithTime(r.issueDate, r.time)}</div><div className="text-[11px] text-slate-500">Vence: {r.dueDate}</div></div> },
     { key: 'overdue', header: 'Mora', align: 'right', render: (r) => <span className={`font-mono text-xs ${r.daysOverdue > 0 ? 'text-red-700 font-semibold' : 'text-slate-500'}`}>{r.daysOverdue} d.</span> },
     { key: 'pending', header: 'Saldo pendiente', align: 'right', render: (r) => <span className="font-mono font-semibold text-slate-900">{formatCurrency(r.pendingAmount)}</span> },
     { key: 'status', header: 'Estado', render: (r) => <StatusText label={r.status} tone={getStatusTone(r.status)} /> },
@@ -176,7 +176,7 @@ export function ComprobantesView() {
         </div>
       ),
     },
-    { key: 'date', header: 'Emisión', render: (r) => <span className="text-xs text-slate-600">{r.issueDate}</span> },
+    { key: 'date', header: 'Emisión y hora', className: 'whitespace-nowrap', render: (r) => <span className="font-mono text-xs text-slate-600 tabular-nums">{formatDateWithTime(r.issueDate, r.time)}</span> },
     { key: 'total', header: 'Importe', align: 'right', render: (r) => <span className="font-mono font-medium text-slate-900">{formatCurrency(r.total)}</span> },
     { key: 'status', header: 'Estado', render: (r) => <StatusText label={r.status} tone={getStatusTone(r.status)} /> },
   ];

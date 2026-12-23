@@ -5,6 +5,7 @@ export type ModuleId =
   | 'compras'
   | 'ventas'
   | 'clientes'
+  | 'proveedores'
   | 'finanzas'
   | 'cuentas-por-cobrar'
   | 'comprobantes'
@@ -12,6 +13,7 @@ export type ModuleId =
   | 'whatsapp'
   | 'ia'
   | 'reportes'
+  | 'historial'
   | 'configuracion';
 
 export type UserRole = 'admin' | 'gerencia' | 'ventas';
@@ -101,6 +103,7 @@ export interface Book {
   spineColor: string;
   status: 'Disponible' | 'Stock bajo' | 'Agotado';
   hidden?: boolean;
+  createdAt?: number;
 
   // 2. Datos específicos para Novelas
   saga?: string;
@@ -134,6 +137,7 @@ export interface Book {
 export interface StockMovement {
   id: string;
   date: string;
+  time?: string;
   bookTitle: string;
   isbn: string;
   warehouse: string;
@@ -164,11 +168,13 @@ export interface PurchaseOrder {
   bookTitle?: string;
   unitCost?: number;
   date: string;
+  time?: string;
   expectedDate: string;
   itemsCount: number;
   total: number;
   status: 'Recibida' | 'En tránsito' | 'Aprobada' | 'Borrador';
   notes?: string;
+  createdAt?: number;
 }
 
 export interface SalesOrder {
@@ -182,6 +188,7 @@ export interface SalesOrder {
   bookTitle?: string;
   unitPrice?: number;
   date: string;
+  time?: string;
   itemsCount: number;
   total: number;
   status: 'Entregado' | 'En preparación' | 'Pendiente' | 'Facturado' | 'Anulada';
@@ -190,12 +197,14 @@ export interface SalesOrder {
   saleDateIso?: string;
   cancellationReason?: string;
   cancelledAt?: string;
+  createdAt?: number;
 }
 
 export interface CustomerPurchaseRecord {
   id: string;
   orderCode: string;
   date: string;
+  time?: string;
   itemsCount: number;
   total: number;
   status: 'Entregado' | 'En preparación' | 'Pendiente' | 'Facturado';
@@ -217,18 +226,34 @@ export interface Customer {
   balanceDue: number;
   status: 'Activo' | 'En revisión';
   purchaseHistory: CustomerPurchaseRecord[];
+  createdAt?: number;
 }
+
+export type SupplierPersonType = 'Persona natural' | 'Persona jurídica';
 
 export interface Supplier {
   id: string;
+  personType: SupplierPersonType;
   name: string;
-  category: 'Editorial' | 'Distribuidor mayorista' | 'Imprenta' | 'Logística';
+  documentType: 'RUC' | 'DNI';
+  category:
+    | 'Editorial'
+    | 'Distribuidor mayorista'
+    | 'Imprenta'
+    | 'Logística'
+    | 'Autor / Independiente';
   taxId: string;
   contact: string;
+  phone: string;
   email: string;
+  address: string;
+  city: string;
+  paymentTerms: string;
   leadTimeDays: number;
   activeOrders: number;
-  status: 'Activo' | 'Homologación';
+  status: 'Activo' | 'Homologación' | 'Inactivo';
+  notes?: string;
+  createdAt?: number;
 }
 
 export interface Quote {
@@ -236,6 +261,7 @@ export interface Quote {
   code: string;
   customer: string;
   date: string;
+  time?: string;
   validUntil: string;
   units: number;
   total: number;
@@ -245,6 +271,7 @@ export interface Quote {
 export interface FinanceMovement {
   id: string;
   date: string;
+  time?: string;
   concept: string;
   category: 'Venta editorial' | 'Compra a editorial' | 'Flete y logística' | 'Nómina y operación' | 'Cobranza';
   account: string;
@@ -258,6 +285,7 @@ export interface Receivable {
   invoiceCode: string;
   customer: string;
   issueDate: string;
+  time?: string;
   dueDate: string;
   originalAmount: number;
   pendingAmount: number;
@@ -272,6 +300,7 @@ export interface InvoiceRecord {
   customer: string;
   taxId: string;
   issueDate: string;
+  time?: string;
   total: number;
   status: 'Emitido' | 'Pendiente de envío' | 'Anulado';
 }
@@ -285,6 +314,7 @@ export interface Shipment {
   carrier: string;
   packages: number;
   dispatchDate: string;
+  time?: string;
   eta: string;
   status: 'Entregado' | 'En ruta' | 'Despacho programado';
 }
@@ -304,4 +334,16 @@ export interface RolePermissionRow {
   admin: 'Total' | 'Lectura' | 'Sin acceso';
   gerencia: 'Total' | 'Lectura' | 'Sin acceso';
   ventas: 'Total' | 'Lectura' | 'Sin acceso';
+}
+
+export interface AuditLogEntry {
+  id: string;
+  date: string;
+  user: string;
+  roleLabel: string;
+  area: 'Ventas' | 'Inventario' | 'Clientes' | 'Proveedores';
+  action: string;
+  target: string;
+  previousValue: string;
+  newValue: string;
 }

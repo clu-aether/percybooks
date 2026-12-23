@@ -52,6 +52,14 @@ export const NAV_ITEMS: NavItem[] = [
     allowedRoles: ['admin', 'gerencia', 'ventas'],
   },
   {
+    id: 'proveedores',
+    label: 'Proveedores',
+    shortLabel: 'Proveedores',
+    description: 'Directorio de proveedores personas naturales y jurídicas, datos fiscales, contacto y plazos de entrega.',
+    group: 'comercial',
+    allowedRoles: ['admin', 'gerencia'],
+  },
+  {
     id: 'finanzas',
     label: 'Finanzas',
     shortLabel: 'Finanzas',
@@ -110,6 +118,14 @@ export const NAV_ITEMS: NavItem[] = [
     allowedRoles: ['admin', 'gerencia'],
   },
   {
+    id: 'historial',
+    label: 'Historial',
+    shortLabel: 'Historial',
+    description: 'Registro cronológico de cambios en ventas e inventario con valor anterior y nuevo.',
+    group: 'sistema',
+    allowedRoles: ['admin', 'gerencia'],
+  },
+  {
     id: 'configuracion',
     label: 'Configuración',
     shortLabel: 'Configuración',
@@ -156,6 +172,7 @@ export const ROLE_PERMISSION_MATRIX: RolePermissionRow[] = [
   { module: 'Compras', moduleId: 'compras', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Ventas', moduleId: 'ventas', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
   { module: 'Clientes', moduleId: 'clientes', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
+  { module: 'Proveedores', moduleId: 'proveedores', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Finanzas', moduleId: 'finanzas', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Cuentas por cobrar', moduleId: 'cuentas-por-cobrar', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Comprobantes', moduleId: 'comprobantes', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
@@ -163,5 +180,6 @@ export const ROLE_PERMISSION_MATRIX: RolePermissionRow[] = [
   { module: 'Mensajes de WhatsApp', moduleId: 'whatsapp', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Inteligencia artificial', moduleId: 'ia', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Reportes', moduleId: 'reportes', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
+  { module: 'Historial', moduleId: 'historial', admin: 'Lectura', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Configuración', moduleId: 'configuracion', admin: 'Total', gerencia: 'Sin acceso', ventas: 'Sin acceso' },
 ];

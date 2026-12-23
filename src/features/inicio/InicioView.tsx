@@ -20,7 +20,7 @@ import {
 } from '../../lib/bookCoverSearch';
 import type { BookCoverCandidate, BookMetadataCandidate } from '../../lib/bookCoverSearch';
 import { ROLES } from '../../config/navigation';
-import { formatCurrency, formatNumber } from '../../lib/formatters';
+import { formatCurrency, formatDateWithTime, formatNumber } from '../../lib/formatters';
 import type { Book, ModuleId, SalesOrder, UserRole } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
@@ -469,6 +469,7 @@ export function InicioView({
       coverUrl: bookForm.coverUrl || undefined,
       spineColor: '#1E40AF',
       status: computeStockStatus(stockNum, minStockNum),
+      createdAt: Date.now(),
     };
 
     onAddBook(newBook);
@@ -660,7 +661,17 @@ export function InicioView({
                     <h2 className="text-base font-semibold text-slate-900">
                       Mis ventas de hoy ({sellerTodayActiveSales.length})
                     </h2>
-                    <p className="text-xs text-slate-500">{todayLabel}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span>{todayLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('ventas')}
+                        className="font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                      >
+                        Editar o anular en Ventas
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
@@ -700,6 +711,11 @@ export function InicioView({
                               {order.code}
                             </span>
                             <span className="text-xs text-slate-500">· {order.channel}</span>
+                            {order.time && (
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                · {order.time}
+                              </span>
+                            )}
                           </div>
                           <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
                             {order.customer}
@@ -888,7 +904,9 @@ export function InicioView({
                           <span className="font-mono text-xs font-semibold text-slate-900">
                             {order.code}
                           </span>
-                          <span className="text-xs text-slate-500">· {order.channel}</span>
+                          <span className="text-xs text-slate-500 tabular-nums">
+                            · {order.channel} · {formatDateWithTime(order.date, order.time)}
+                          </span>
                         </div>
                         <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
                           {order.customer}

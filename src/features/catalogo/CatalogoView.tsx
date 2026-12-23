@@ -25,7 +25,13 @@ import {
 import type { BookCoverCandidate, BookMetadataCandidate } from '../../lib/bookCoverSearch';
 import { downloadBulkTemplateExcel, parseBulkInventoryFile } from '../../lib/bulkImport';
 import { formatCurrency } from '../../lib/formatters';
+import {
+  EDIT_WINDOW_EXPIRED_MESSAGE,
+  canModifyRecord,
+  getRemainingEditMinutes,
+} from '../../lib/editWindow';
 import type {
+  AuditLogEntry,
   Book,
   BookBindingFormat,
   ComicUniverse,
@@ -80,6 +86,56 @@ function computeStockStatus(stock: number, minStock: number): Book['status'] {
   if (stock <= 0) return 'Agotado';
   if (stock <= minStock) return 'Stock bajo';
   return 'Disponible';
+}
+
+function buildBookDiff(
+  prev: Book,
+  next: Book
+): { previousValue: string; newValue: string } | null {
+  const prevParts: string[] = [];
+  const nextParts: string[] = [];
+  const compare = (label: string, a: string, b: string) => {
+    if (a !== b) {
+      prevParts.push(`${label}: ${a}`);
+      nextParts.push(`${label}: ${b}`);
+    }
+  };
+
+  compare('Título', prev.title, next.title);
+  compare('Autor', prev.author, next.author);
+  compare('ISBN', prev.isbn, next.isbn);
+  compare('Tipo', prev.workType ?? 'Novela', next.workType ?? 'Novela');
+  compare('Editorial', prev.publisher, next.publisher);
+  compare('Ubicación', prev.storeLocation || '—', next.storeLocation || '—');
+  compare('Compra', formatCurrency(prev.cost), formatCurrency(next.cost));
+  compare('Venta', formatCurrency(prev.price), formatCurrency(next.price));
+  compare('Stock', `${prev.stock} u.`, `${next.stock} u.`);
+  compare('Stock mín.', `${prev.minStock} u.`, `${next.minStock} u.`);
+  compare('Estado', prev.status, next.status);
+  compare('Formato', prev.format, next.format);
+  compare('Categoría', prev.category, next.category);
+  compare('Año', prev.publishedYear || '—', next.publishedYear || '—');
+  compare('Serie', prev.seriesName || prev.comicSeries || '—', next.seriesName || next.comicSeries || '—');
+  compare(
+    'Tomo/Entrega',
+    prev.volumeNumber !== undefined
+      ? `Tomo ${prev.volumeNumber}`
+      : prev.issueNumber !== undefined
+        ? `#${prev.issueNumber}`
+        : '—',
+    next.volumeNumber !== undefined
+      ? `Tomo ${next.volumeNumber}`
+      : next.issueNumber !== undefined
+        ? `#${next.issueNumber}`
+        : '—'
+  );
+  compare('Variante', prev.variantCover ? 'Sí' : 'No', next.variantCover ? 'Sí' : 'No');
+
+  if (prevParts.length === 0) return null;
+  return {
+    previousValue: prevParts.join(' · '),
+    newValue: nextParts.join(' · '),
+  };
 }
 
 function parseOptionalNumber(raw: string): number | undefined {
@@ -229,19 +285,25 @@ const EMPTY_FORM: BookFormState = {
 
 export interface CatalogoViewProps {
   activeRole: UserRole;
+  nowMs?: number;
   books: Book[];
   onBooksChange: React.Dispatch<React.SetStateAction<Book[]>>;
+  onLogAudit?: (entry: Omit<AuditLogEntry, 'id' | 'date' | 'user' | 'roleLabel'>) => void;
   filterPreset?: { tab: string; token: number } | null;
 }
 
 export function CatalogoView({
   activeRole,
+  nowMs = Date.now(),
   books,
   onBooksChange: setBooks,
+  onLogAudit,
   filterPreset,
 }: CatalogoViewProps) {
   const canEditInventory = activeRole !== 'ventas';
   const canViewCosts = activeRole !== 'ventas';
+  const canModifyBook = (book: Book) =>
+    canEditInventory && canModifyRecord(activeRole, book.createdAt, nowMs);
 
   // Catalog state
   const [search, setSearch] = useState('');
@@ -309,11 +371,22 @@ export function CatalogoView({
 
   const handleToggleHideBook = (book: Book) => {
     if (!canEditInventory) return;
+    if (!canModifyRecord(activeRole, book.createdAt, Date.now())) {
+      showToast(EDIT_WINDOW_EXPIRED_MESSAGE);
+      return;
+    }
     const nextHidden = !book.hidden;
     setBooks((prev) =>
       prev.map((b) => (b.id === book.id ? { ...b, hidden: nextHidden } : b))
     );
     setSelectedBook((prev) => (prev && prev.id === book.id ? { ...prev, hidden: nextHidden } : prev));
+    onLogAudit?.({
+      area: 'Inventario',
+      action: nextHidden ? 'Obra ocultada' : 'Obra visible',
+      target: book.title,
+      previousValue: nextHidden ? 'Visible en inventario' : 'Oculta del inventario',
+      newValue: nextHidden ? 'Oculta del inventario' : 'Visible en inventario',
+    });
     showToast(
       nextHidden
         ? `"${book.title}" fue ocultado del inventario activo. Puedes verlo en la pestaña "Ocultos".`
@@ -323,9 +396,21 @@ export function CatalogoView({
 
   const handleDeleteBook = (book: Book) => {
     if (!canEditInventory) return;
+    if (!canModifyRecord(activeRole, book.createdAt, Date.now())) {
+      setConfirmDelete(false);
+      showToast(EDIT_WINDOW_EXPIRED_MESSAGE);
+      return;
+    }
     setBooks((prev) => prev.filter((b) => b.id !== book.id));
     setSelectedBook(null);
     setConfirmDelete(false);
+    onLogAudit?.({
+      area: 'Inventario',
+      action: 'Obra eliminada',
+      target: book.title,
+      previousValue: `Stock: ${book.stock} u. · Compra: ${formatCurrency(book.cost)} · Venta: ${formatCurrency(book.price)}`,
+      newValue: 'Eliminada del catálogo',
+    });
     showToast(`"${book.title}" fue eliminado del catálogo (vista previa local).`);
   };
 
@@ -356,6 +441,10 @@ export function CatalogoView({
 
   const openEditDrawer = (book: Book) => {
     if (!canEditInventory) return;
+    if (!canModifyRecord(activeRole, book.createdAt, Date.now())) {
+      showToast(EDIT_WINDOW_EXPIRED_MESSAGE);
+      return;
+    }
     setSelectedBook(null);
     setEditingBookId(book.id);
     setForm({
@@ -598,18 +687,46 @@ export function CatalogoView({
     };
 
     if (editingBookId) {
+      const previous = books.find((b) => b.id === editingBookId);
+      if (previous && !canModifyRecord(activeRole, previous.createdAt, Date.now())) {
+        showToast(EDIT_WINDOW_EXPIRED_MESSAGE);
+        setDrawerOpen(false);
+        setEditingBookId(null);
+        return;
+      }
       setBooks((prev) =>
-        prev.map((b) => (b.id === editingBookId ? { ...b, ...sharedFields } : b))
+        prev.map((b) => (b.id === editingBookId ? { ...b, ...sharedFields, createdAt: b.createdAt } : b))
       );
+      if (previous) {
+        const diff = buildBookDiff(previous, { ...previous, ...sharedFields });
+        if (diff) {
+          onLogAudit?.({
+            area: 'Inventario',
+            action: 'Obra editada',
+            target: sharedFields.title,
+            previousValue: diff.previousValue,
+            newValue: diff.newValue,
+          });
+        }
+      }
       showToast(
         `Cambios aplicados en "${form.title.trim()}" (vista previa local, sin guardar en servidor).`
       );
     } else {
+      const createdAt = Date.now();
       const newBook: Book = {
-        id: `bk-local-${Date.now()}`,
+        id: `bk-local-${createdAt}`,
         ...sharedFields,
+        createdAt,
       };
       setBooks((prev) => [newBook, ...prev]);
+      onLogAudit?.({
+        area: 'Inventario',
+        action: 'Obra registrada',
+        target: newBook.title,
+        previousValue: '—',
+        newValue: `Stock: ${newBook.stock} u. · Compra: ${formatCurrency(newBook.cost)} · Venta: ${formatCurrency(newBook.price)}`,
+      });
       showToast(
         `Obra "${newBook.title}" agregada en vista previa local (sin guardar en base de datos).`
       );
@@ -649,8 +766,18 @@ export function CatalogoView({
 
   const handleConfirmBulkImport = () => {
     if (!canEditInventory || bulkPreview.length === 0) return;
-    setBooks((prev) => [...bulkPreview, ...prev]);
-    const importedCount = bulkPreview.length;
+    const now = Date.now();
+    const stampedPreview = bulkPreview.map((b) => ({ ...b, createdAt: b.createdAt ?? now }));
+    setBooks((prev) => [...stampedPreview, ...prev]);
+    const importedCount = stampedPreview.length;
+    const sourceFile = bulkFileName || 'archivo';
+    onLogAudit?.({
+      area: 'Inventario',
+      action: 'Carga masiva',
+      target: sourceFile,
+      previousValue: '—',
+      newValue: `${importedCount} obra(s) importada(s) al inventario`,
+    });
     setBulkOpen(false);
     resetBulkState();
     setCategory('Todos');
@@ -1068,10 +1195,10 @@ export function CatalogoView({
                   coverUrl={selectedBook.coverUrl}
                   spineColor={selectedBook.spineColor}
                   size="xl"
-                  hoverLabel={canEditInventory ? 'Cambiar portada' : undefined}
-                  onEdit={canEditInventory ? () => openEditDrawer(selectedBook) : undefined}
+                  hoverLabel={canModifyBook(selectedBook) ? 'Cambiar portada' : undefined}
+                  onEdit={canModifyBook(selectedBook) ? () => openEditDrawer(selectedBook) : undefined}
                 />
-                {canEditInventory && (
+                {canModifyBook(selectedBook) && (
                   <p className="mt-2.5 text-center text-[11px] text-slate-500">
                     Coloca el cursor sobre la portada para cambiarla
                   </p>
@@ -1304,7 +1431,7 @@ export function CatalogoView({
                   </span>
                 </div>
 
-                {confirmDelete && canEditInventory ? (
+                {confirmDelete && canModifyBook(selectedBook) ? (
                   <div className="flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50/80 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs font-medium text-red-800">
                       ¿Eliminar «{selectedBook.title}» definitivamente del catálogo?
@@ -1333,8 +1460,14 @@ export function CatalogoView({
                         <>
                           <button
                             type="button"
+                            disabled={!canModifyBook(selectedBook)}
+                            title={
+                              !canModifyBook(selectedBook)
+                                ? 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                                : undefined
+                            }
                             onClick={() => handleToggleHideBook(selectedBook)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             {selectedBook.hidden ? (
                               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1345,8 +1478,14 @@ export function CatalogoView({
                           </button>
                           <button
                             type="button"
+                            disabled={!canModifyBook(selectedBook)}
+                            title={
+                              !canModifyBook(selectedBook)
+                                ? 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                                : undefined
+                            }
                             onClick={() => setConfirmDelete(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Eliminar libro</span>
@@ -1379,8 +1518,14 @@ export function CatalogoView({
                       {canEditInventory && (
                         <button
                           type="button"
+                          disabled={!canModifyBook(selectedBook)}
+                          title={
+                            !canModifyBook(selectedBook)
+                              ? 'Plazo de 10 min vencido · Solo Administración o Gerencia'
+                              : undefined
+                          }
                           onClick={() => openEditDrawer(selectedBook)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1E3A8A]"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Editar</span>

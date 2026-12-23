@@ -5,6 +5,7 @@ import {
   ShoppingBag,
   Receipt,
   Users,
+  Building2,
   Landmark,
   Wallet,
   FileCheck2,
@@ -12,6 +13,7 @@ import {
   MessageSquare,
   Sparkles,
   BarChart3,
+  History,
   Settings,
   X,
   PanelLeftClose,
@@ -30,6 +32,7 @@ const MODULE_ICONS: Record<ModuleId, ComponentType<{ className?: string }>> = {
   compras: ShoppingBag,
   ventas: Receipt,
   clientes: Users,
+  proveedores: Building2,
   finanzas: Landmark,
   'cuentas-por-cobrar': Wallet,
   comprobantes: FileCheck2,
@@ -37,6 +40,7 @@ const MODULE_ICONS: Record<ModuleId, ComponentType<{ className?: string }>> = {
   whatsapp: MessageSquare,
   ia: Sparkles,
   reportes: BarChart3,
+  historial: History,
   configuracion: Settings,
 };
 

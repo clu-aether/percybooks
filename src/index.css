@@ -214,6 +214,199 @@
   transform: translateX(2px);
 }
 
+/* Dynamic 2-second celebration animation when a new sale is registered */
+@keyframes sale-overlay-flash {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes sale-card-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.68);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.06);
+  }
+  26% {
+    opacity: 1;
+    transform: translateY(0) scale(0.98);
+  }
+  34% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.9);
+  }
+}
+
+@keyframes sale-badge-bounce {
+  0% {
+    transform: scale(0.4) rotate(-18deg);
+  }
+  20% {
+    transform: scale(1.18) rotate(8deg);
+  }
+  32% {
+    transform: scale(0.94) rotate(-3deg);
+  }
+  42% {
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes sale-check-draw {
+  0% {
+    stroke-dashoffset: 28;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sale-ring-expand {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes sale-particle-burst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(0) scale(0.3);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(calc(var(--dist) * 0.45)) scale(1.15);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(var(--dist)) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--angle)) translateY(calc(var(--dist) * 1.2)) scale(0.2);
+  }
+}
+
+@keyframes sale-sheen-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  60% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sale-progress-drain {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.sale-overlay-animate {
+  animation: sale-overlay-flash 2000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sale-card-animate {
+  animation: sale-card-pop 2000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sale-badge-animate {
+  animation: sale-badge-bounce 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sale-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: sale-check-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
+
+.sale-ring-one {
+  animation: sale-ring-expand 950ms cubic-bezier(0.16, 1, 0.3, 1) 80ms forwards;
+}
+
+.sale-ring-two {
+  animation: sale-ring-expand 1150ms cubic-bezier(0.16, 1, 0.3, 1) 240ms forwards;
+}
+
+.sale-particle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 9999px;
+  animation: sale-particle-burst 1150ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 100ms) forwards;
+}
+
+.sale-sheen {
+  animation: sale-sheen-sweep 1100ms cubic-bezier(0.16, 1, 0.3, 1) 220ms forwards;
+}
+
+/* 15-second auto-fade lifecycle for floating Undo bar */
+@keyframes undo-bar-lifecycle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.96);
+  }
+  2.2% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  91% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.97);
+  }
+}
+
+.undo-bar-animate {
+  animation: undo-bar-lifecycle 15000ms linear forwards;
+}
+
+.undo-progress-bar {
+  transform-origin: left center;
+  animation: sale-progress-drain 15000ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

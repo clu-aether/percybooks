@@ -67,7 +67,26 @@ export function AppShell({
 
         <DemoNotice />
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {canGoBack && (
+          <div className="sticky top-[76px] z-20 pointer-events-none mx-auto w-full max-w-[1400px] px-4 pt-3 sm:px-6 lg:px-8">
+            <button
+              type="button"
+              onClick={onGoBack}
+              aria-label="Regresar a la ventana anterior"
+              title="Regresar a la ventana anterior"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-4 py-2 text-xs font-semibold text-slate-800 shadow-lg shadow-slate-900/15 backdrop-blur-sm transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[#1E40AF]/30 hover:bg-white hover:text-[#1E40AF] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF] cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Volver</span>
+            </button>
+          </div>
+        )}
+
+        <main
+          className={`mx-auto w-full max-w-[1400px] flex-1 px-4 pb-6 sm:px-6 lg:px-8 lg:pb-8 ${
+            canGoBack ? 'pt-3 lg:pt-4' : 'pt-6 lg:pt-8'
+          }`}
+        >
           {children}
         </main>
 
@@ -78,21 +97,6 @@ export function AppShell({
           </div>
         </footer>
       </div>
-
-      {canGoBack && (
-        <button
-          type="button"
-          onClick={onGoBack}
-          aria-label="Regresar a la ventana anterior"
-          title="Regresar a la ventana anterior"
-          className={`fixed bottom-5 left-4 z-40 inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-4 py-2.5 text-xs font-semibold text-slate-800 shadow-lg shadow-slate-900/15 backdrop-blur-sm transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-[#1E40AF]/30 hover:bg-white hover:text-[#1E40AF] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF] cursor-pointer ${
-            collapsed ? 'lg:left-[88px]' : 'lg:left-[276px]'
-          }`}
-        >
-          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Volver</span>
-        </button>
-      )}
 
       <OfflineIndicator />
     </div>
