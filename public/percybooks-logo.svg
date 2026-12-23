@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 156" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+  <defs>
+    <clipPath id="pb-top-white">
+      <rect x="0" y="0" width="240" height="71" />
+      <rect x="132" y="68" width="108" height="44" />
+    </clipPath>
+  </defs>
+  <rect x="0" y="0" width="240" height="156" rx="28" fill="#0B1531" />
+  <text x="26" y="123" fill="#849DD8" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="66" font-weight="800" letter-spacing="-0.045em">books</text>
+  <text x="26" y="71" fill="#849DD8" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="66" font-weight="800" letter-spacing="-0.045em">percy</text>
+  <text x="26" y="71" fill="#FFFFFF" clip-path="url(#pb-top-white)" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="66" font-weight="800" letter-spacing="-0.045em">percy</text>
+</svg>

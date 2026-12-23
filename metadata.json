@@ -1,0 +1,6 @@
+{
+  "name": "PercyBooks ERP",
+  "description": "Sistema ERP empresarial para comercialización de libros — estructura visual y navegación principal preparada para Supabase y PWA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
