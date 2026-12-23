@@ -43,7 +43,9 @@ export function DashboardView({
 
   const lowStockBooks = books.filter((b) => !b.hidden && b.stock <= b.minStock);
   const pendingCount = salesOrders.filter(
-    (o) => o.status === 'Pendiente' || o.status === 'En preparación'
+    (o) =>
+      o.status !== 'Anulada' &&
+      (o.status === 'Pendiente' || o.status === 'En preparación')
   ).length;
 
   const orderColumns: ColumnDef<SalesOrder>[] = [

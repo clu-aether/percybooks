@@ -17,7 +17,7 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Dashboard',
     description: 'Resumen ejecutivo de ventas, inventario y cobranza en modo demostración.',
     group: 'general',
-    allowedRoles: ['admin', 'gerencia', 'ventas'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   {
     id: 'catalogo',
@@ -65,7 +65,7 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Por cobrar',
     description: 'Cartera de clientes, antigüedad de saldos y vencimientos de facturas.',
     group: 'finanzas',
-    allowedRoles: ['admin', 'gerencia', 'ventas'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   {
     id: 'comprobantes',
@@ -73,7 +73,7 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Comprobantes',
     description: 'Registro visual de facturas, boletas, notas de crédito y guías de remisión.',
     group: 'finanzas',
-    allowedRoles: ['admin', 'gerencia', 'ventas'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   {
     id: 'logistica',
@@ -81,7 +81,7 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Logística',
     description: 'Programación de despachos, seguimiento de guías y entregas por transportista.',
     group: 'canales',
-    allowedRoles: ['admin', 'gerencia', 'ventas'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   {
     id: 'whatsapp',
@@ -90,7 +90,7 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'Espacio reservado para la futura bandeja omnicanal de pedidos y soporte.',
     group: 'canales',
     futureIntegration: true,
-    allowedRoles: ['admin', 'gerencia', 'ventas'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   {
     id: 'ia',
@@ -141,7 +141,7 @@ export const ROLES: Record<UserRole, RoleDefinition> = {
   ventas: {
     id: 'ventas',
     label: 'Ventas',
-    description: 'Operación diaria de inventario, pedidos, clientes y logística.',
+    description: 'Operación diaria de ventas, consulta de stock y atención a clientes.',
     userName: 'Valeria Torres',
     userTitle: 'Ejecutiva de Ventas',
     avatarUrl: AVATAR_ADMIN_URL,
@@ -151,16 +151,16 @@ export const ROLES: Record<UserRole, RoleDefinition> = {
 
 export const ROLE_PERMISSION_MATRIX: RolePermissionRow[] = [
   { module: 'Inicio', moduleId: 'inicio', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
-  { module: 'Dashboard', moduleId: 'dashboard', admin: 'Total', gerencia: 'Lectura', ventas: 'Lectura' },
+  { module: 'Dashboard', moduleId: 'dashboard', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Inventario', moduleId: 'catalogo', admin: 'Total', gerencia: 'Total', ventas: 'Lectura' },
   { module: 'Compras', moduleId: 'compras', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Ventas', moduleId: 'ventas', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
   { module: 'Clientes', moduleId: 'clientes', admin: 'Total', gerencia: 'Total', ventas: 'Total' },
   { module: 'Finanzas', moduleId: 'finanzas', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
-  { module: 'Cuentas por cobrar', moduleId: 'cuentas-por-cobrar', admin: 'Total', gerencia: 'Lectura', ventas: 'Lectura' },
-  { module: 'Comprobantes', moduleId: 'comprobantes', admin: 'Total', gerencia: 'Lectura', ventas: 'Total' },
-  { module: 'Logística', moduleId: 'logistica', admin: 'Total', gerencia: 'Lectura', ventas: 'Lectura' },
-  { module: 'Mensajes de WhatsApp', moduleId: 'whatsapp', admin: 'Total', gerencia: 'Lectura', ventas: 'Total' },
+  { module: 'Cuentas por cobrar', moduleId: 'cuentas-por-cobrar', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
+  { module: 'Comprobantes', moduleId: 'comprobantes', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
+  { module: 'Logística', moduleId: 'logistica', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
+  { module: 'Mensajes de WhatsApp', moduleId: 'whatsapp', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Inteligencia artificial', moduleId: 'ia', admin: 'Total', gerencia: 'Lectura', ventas: 'Sin acceso' },
   { module: 'Reportes', moduleId: 'reportes', admin: 'Total', gerencia: 'Total', ventas: 'Sin acceso' },
   { module: 'Configuración', moduleId: 'configuracion', admin: 'Total', gerencia: 'Sin acceso', ventas: 'Sin acceso' },

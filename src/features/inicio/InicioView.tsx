@@ -19,8 +19,9 @@ import {
   searchBookInfoOnline,
 } from '../../lib/bookCoverSearch';
 import type { BookCoverCandidate, BookMetadataCandidate } from '../../lib/bookCoverSearch';
+import { ROLES } from '../../config/navigation';
 import { formatCurrency, formatNumber } from '../../lib/formatters';
-import type { Book, ModuleId, SalesOrder } from '../../types/erp';
+import type { Book, ModuleId, SalesOrder, UserRole } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { StatusText, getStatusTone } from '../../components/ui/StatusText';
@@ -67,6 +68,7 @@ function mapGenreToCategory(rawGenre: string, fallback: Book['category']): Book[
 }
 
 export interface InicioViewProps {
+  activeRole: UserRole;
   books: Book[];
   salesOrders: SalesOrder[];
   onNavigate: (module: ModuleId) => void;
@@ -128,6 +130,7 @@ const EMPTY_QUICK_BOOK: QuickBookForm = {
 };
 
 export function InicioView({
+  activeRole,
   books,
   salesOrders,
   onNavigate,
@@ -135,8 +138,12 @@ export function InicioView({
   onAddBook,
   onRegisterSale,
 }: InicioViewProps) {
+  const isSalesRole = activeRole === 'ventas';
+  const canEditInventory = !isSalesRole;
+  const currentSellerName = ROLES[activeRole].userName;
   const [bookDrawerOpen, setBookDrawerOpen] = useState(false);
   const [saleDrawerOpen, setSaleDrawerOpen] = useState(false);
+  const [priceStockQuery, setPriceStockQuery] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
   );
@@ -178,6 +185,12 @@ export function InicioView({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    if (!canEditInventory) {
+      setBookDrawerOpen(false);
+    }
+  }, [canEditInventory]);
+
   const selectedSaleBook = useMemo(
     () => activeBooks.find((b) => b.id === saleBookId) ?? null,
     [activeBooks, saleBookId]
@@ -196,9 +209,14 @@ export function InicioView({
       .slice(0, 8);
   }, [activeBooks, saleSearchQuery]);
 
-  const pendingOrders = useMemo(
-    () => salesOrders.filter((o) => o.status === 'Pendiente' || o.status === 'En preparación'),
+  const activeSalesOrders = useMemo(
+    () => salesOrders.filter((o) => o.status !== 'Anulada'),
     [salesOrders]
+  );
+
+  const pendingOrders = useMemo(
+    () => activeSalesOrders.filter((o) => o.status === 'Pendiente' || o.status === 'En preparación'),
+    [activeSalesOrders]
   );
 
   const lowStockBooks = useMemo(
@@ -207,9 +225,53 @@ export function InicioView({
   );
 
   const monthSalesTotal = useMemo(
-    () => salesOrders.reduce((sum, o) => sum + o.total, 0),
-    [salesOrders]
+    () => activeSalesOrders.reduce((sum, o) => sum + o.total, 0),
+    [activeSalesOrders]
   );
+
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayLabel = new Intl.DateTimeFormat('es-PE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(now);
+
+  const sellerTodaySales = useMemo(
+    () =>
+      salesOrders.filter((o) => {
+        const isToday = o.saleDateIso ? o.saleDateIso === todayIso : o.date === todayLabel;
+        return isToday && o.seller === currentSellerName;
+      }),
+    [salesOrders, todayIso, todayLabel, currentSellerName]
+  );
+
+  const sellerTodayActiveSales = useMemo(
+    () => sellerTodaySales.filter((o) => o.status !== 'Anulada'),
+    [sellerTodaySales]
+  );
+
+  const sellerTodayTotal = useMemo(
+    () => sellerTodayActiveSales.reduce((sum, o) => sum + o.total, 0),
+    [sellerTodayActiveSales]
+  );
+
+  const priceStockResults = useMemo(() => {
+    const q = priceStockQuery.trim().toLowerCase();
+    if (!q) return activeBooks.slice(0, 8);
+    return activeBooks
+      .filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) ||
+          b.author.toLowerCase().includes(q) ||
+          b.isbn.toLowerCase().includes(q) ||
+          (b.seriesName ?? '').toLowerCase().includes(q) ||
+          (b.mainCharacter ?? '').toLowerCase().includes(q) ||
+          (b.comicSeries ?? '').toLowerCase().includes(q) ||
+          (b.storeLocation ?? '').toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+  }, [activeBooks, priceStockQuery]);
 
   const showFeedback = (type: 'success' | 'error', message: string) => {
     setFeedback({ type, message });
@@ -228,6 +290,7 @@ export function InicioView({
   };
 
   const openBookDrawer = () => {
+    if (!canEditInventory) return;
     setBookForm(EMPTY_QUICK_BOOK);
     resetBookOnlineStates();
     setBookDrawerOpen(true);
@@ -362,6 +425,7 @@ export function InicioView({
 
   const handleQuickBookSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditInventory) return;
     if (!bookForm.title.trim() || !bookForm.isbn.trim()) return;
 
     const stockNum = Math.max(0, Math.floor(Number(bookForm.stock) || 0));
@@ -470,249 +534,451 @@ export function InicioView({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        meta="Panel rápido · Datos de demostración"
-        title="Inicio"
-        description="Resumen operativo inmediato, pedidos pendientes por atender y accesos rápidos para registrar libros o ventas."
-        actions={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={openBookDrawer}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+      {isSalesRole ? (
+        <>
+          <PageHeader
+            meta={`${currentSellerName} · ${todayLabel}`}
+            title="Inicio"
+            description="Consulta precios y stock al instante, registra nuevas ventas y revisa tus ventas de hoy."
+            actions={
+              <button
+                type="button"
+                onClick={openSaleDrawer}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap cursor-pointer"
+              >
+                <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+                <span>Nueva venta</span>
+              </button>
+            }
+          />
+
+          {feedback && (
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
+                feedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
+                  : 'border-red-200 bg-red-50/80 text-red-800'
+              }`}
             >
-              <BookPlus className="h-4 w-4 text-[#1E40AF]" aria-hidden="true" />
-              <span>Nuevo libro</span>
-            </button>
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{feedback.message}</span>
+            </div>
+          )}
+
+          <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            {/* Buscador de precio y stock (sin costos) */}
+            <div
+              id="seller-price-stock-search"
+              className="rounded-xl border border-slate-200 bg-white xl:col-span-7"
+            >
+              <div className="border-b border-slate-100 px-5 py-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Buscador de precio y stock
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Busca por título, autor, ISBN, serie, personaje o ubicación en tienda
+                    </p>
+                  </div>
+                </div>
+                <div className="relative mt-3">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={priceStockQuery}
+                    onChange={(e) => setPriceStockQuery(e.target.value)}
+                    placeholder="Buscar libro, manga o cómic..."
+                    aria-label="Buscar precio y stock"
+                    className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+                  />
+                </div>
+              </div>
+
+              {priceStockResults.length === 0 ? (
+                <p className="px-5 py-10 text-center text-xs text-slate-500">
+                  No se encontraron obras que coincidan con &ldquo;{priceStockQuery}&rdquo;.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {priceStockResults.map((book) => (
+                    <li
+                      key={book.id}
+                      className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-slate-50/60"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <BookCover
+                          title={book.title}
+                          author={book.author}
+                          coverUrl={book.coverUrl}
+                          spineColor={book.spineColor}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-slate-900">
+                            {book.title}
+                          </p>
+                          <p className="truncate text-xs text-slate-500">
+                            {book.author}
+                            {book.storeLocation ? ` · ${book.storeLocation}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-5 text-right">
+                        <div>
+                          <p className="text-[11px] font-medium text-slate-400">Precio</p>
+                          <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                            {formatCurrency(book.price)}
+                          </p>
+                        </div>
+                        <div className="min-w-[78px]">
+                          <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                            {book.stock} u.
+                          </p>
+                          <StatusText label={book.status} tone={getStatusTone(book.status)} />
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Ventas del día del vendedor con su total */}
+            <div className="rounded-xl border border-slate-200 bg-white xl:col-span-5">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+                <div className="flex items-start gap-2.5">
+                  <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Mis ventas de hoy ({sellerTodayActiveSales.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">{todayLabel}</p>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[11px] font-medium text-slate-400">Total del día</p>
+                  <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
+                    {formatCurrency(sellerTodayTotal)}
+                  </p>
+                </div>
+              </div>
+
+              {sellerTodaySales.length === 0 ? (
+                <div className="px-5 py-10 text-center">
+                  <p className="text-xs text-slate-500">
+                    Aún no registraste ventas hoy.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openSaleDrawer}
+                    className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Registrar nueva venta</span>
+                  </button>
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {sellerTodaySales.map((order) => {
+                    const isCancelled = order.status === 'Anulada';
+                    return (
+                      <li
+                        key={order.id}
+                        className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50/60"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-slate-900">
+                              {order.code}
+                            </span>
+                            <span className="text-xs text-slate-500">· {order.channel}</span>
+                          </div>
+                          <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
+                            {order.customer}
+                          </p>
+                          {order.bookTitle && (
+                            <p className="truncate text-xs text-slate-500">
+                              {order.bookTitle} ({order.itemsCount} u.)
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5">
+                          <span
+                            className={`font-mono text-sm font-semibold tabular-nums ${
+                              isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'
+                            }`}
+                          >
+                            {formatCurrency(order.total)}
+                          </span>
+                          <StatusText label={order.status} tone={getStatusTone(order.status)} />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          <PageHeader
+            meta="Panel rápido · Datos de demostración"
+            title="Inicio"
+            description="Resumen operativo inmediato, pedidos pendientes por atender y accesos rápidos para registrar libros o ventas."
+            actions={
+              <div className="flex flex-wrap items-center gap-2.5">
+                {canEditInventory && (
+                  <button
+                    type="button"
+                    onClick={openBookDrawer}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <BookPlus className="h-4 w-4 text-[#1E40AF]" aria-hidden="true" />
+                    <span>Nuevo libro</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openSaleDrawer}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+                >
+                  <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+                  <span>Registrar venta</span>
+                </button>
+              </div>
+            }
+          />
+
+          {feedback && (
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
+                feedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
+                  : 'border-red-200 bg-red-50/80 text-red-800'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{feedback.message}</span>
+            </div>
+          )}
+
+          {/* Compact Dashboard Summary */}
+          <section aria-label="Resumen rápido">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                label="Pedidos por atender"
+                value={String(pendingOrders.length)}
+                context="Pendientes y en preparación"
+                onClick={() => onNavigate('ventas')}
+              />
+              <StatCard
+                label="Ventas vigentes (demo)"
+                value={formatCurrency(monthSalesTotal)}
+                context={`${activeSalesOrders.length} ventas vigentes`}
+                onClick={() => onNavigate('ventas')}
+              />
+              <StatCard
+                label="Obras en inventario"
+                value={String(activeBooks.length)}
+                context={`${formatNumber(activeBooks.reduce((s, b) => s + b.stock, 0))} ejemplares en stock`}
+                onClick={() => onOpenInventoryFilter('Todos')}
+              />
+              <StatCard
+                label="Stock bajo o agotado"
+                value={String(lowStockBooks.length)}
+                context="Ver solo obras con stock crítico"
+                onClick={() => onOpenInventoryFilter('Stock crítico')}
+              />
+            </div>
+          </section>
+
+          {/* Quick Operations Row */}
+          <section className={`grid grid-cols-1 gap-4 ${canEditInventory ? 'md:grid-cols-2' : ''}`}>
+            {canEditInventory && (
+              <button
+                type="button"
+                onClick={openBookDrawer}
+                className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-[#1E40AF]/40 hover:bg-blue-50/20"
+              >
+                <div className="space-y-1">
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-[#1E40AF]">
+                    <BookPlus className="h-4.5 w-4.5" aria-hidden="true" />
+                  </div>
+                  <h2 className="pt-1 text-base font-semibold text-slate-900">
+                    Registro rápido de libro
+                  </h2>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    Busca los datos y la portada en internet por título o ISBN y agrega el libro directamente al inventario.
+                  </p>
+                </div>
+                <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#1E40AF]" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={openSaleDrawer}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+              className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-[#1E40AF]/40 hover:bg-blue-50/20"
             >
-              <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-              <span>Registrar venta</span>
-            </button>
-          </div>
-        }
-      />
-
-      {feedback && (
-        <div
-          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
-            feedback.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800'
-              : 'border-red-200 bg-red-50/80 text-red-800'
-          }`}
-        >
-          {feedback.type === 'success' ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          )}
-          <span>{feedback.message}</span>
-        </div>
-      )}
-
-      {/* Compact Dashboard Summary */}
-      <section aria-label="Resumen rápido">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            label="Pedidos por atender"
-            value={String(pendingOrders.length)}
-            context="Pendientes y en preparación"
-            onClick={() => onNavigate('ventas')}
-          />
-          <StatCard
-            label="Ventas registradas (demo)"
-            value={formatCurrency(monthSalesTotal)}
-            context={`${salesOrders.length} compras listadas`}
-            onClick={() => onNavigate('ventas')}
-          />
-          <StatCard
-            label="Obras en inventario"
-            value={String(activeBooks.length)}
-            context={`${formatNumber(activeBooks.reduce((s, b) => s + b.stock, 0))} ejemplares en stock`}
-            onClick={() => onOpenInventoryFilter('Todos')}
-          />
-          <StatCard
-            label="Stock bajo o agotado"
-            value={String(lowStockBooks.length)}
-            context="Ver solo obras con stock crítico"
-            onClick={() => onOpenInventoryFilter('Stock crítico')}
-          />
-        </div>
-      </section>
-
-      {/* Quick Operations Row */}
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <button
-          type="button"
-          onClick={openBookDrawer}
-          className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-[#1E40AF]/40 hover:bg-blue-50/20"
-        >
-          <div className="space-y-1">
-            <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-[#1E40AF]">
-              <BookPlus className="h-4.5 w-4.5" aria-hidden="true" />
-            </div>
-            <h2 className="pt-1 text-base font-semibold text-slate-900">
-              Registro rápido de libro
-            </h2>
-            <p className="text-xs leading-relaxed text-slate-500">
-              Busca los datos y la portada en internet por título o ISBN y agrega el libro directamente al inventario.
-            </p>
-          </div>
-          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#1E40AF]" />
-        </button>
-
-        <button
-          type="button"
-          onClick={openSaleDrawer}
-          className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-[#1E40AF]/40 hover:bg-blue-50/20"
-        >
-          <div className="space-y-1">
-            <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#1E40AF]/10 text-[#1E40AF]">
-              <ShoppingCart className="h-4.5 w-4.5" aria-hidden="true" />
-            </div>
-            <h2 className="pt-1 text-base font-semibold text-slate-900">
-              Registrar venta manual
-            </h2>
-            <p className="text-xs leading-relaxed text-slate-500">
-              Escribe el nombre del libro para seleccionarlo rápido, ingresa los datos del cliente y se descontará del stock.
-            </p>
-          </div>
-          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#1E40AF]" />
-        </button>
-      </section>
-
-      {/* Quick Dashboard Previews: Pending Orders & Low Stock */}
-      <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="rounded-xl border border-slate-200 bg-white xl:col-span-7">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <ClipboardList className="h-4 w-4 text-slate-500" aria-hidden="true" />
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Pedidos por atender ({pendingOrders.length})
+              <div className="space-y-1">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#1E40AF]/10 text-[#1E40AF]">
+                  <ShoppingCart className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <h2 className="pt-1 text-base font-semibold text-slate-900">
+                  Registrar venta manual
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Órdenes pendientes o en preparación que requieren seguimiento
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Escribe el nombre del libro para seleccionarlo rápido, ingresa los datos del cliente y se descontará del stock.
                 </p>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('ventas')}
-              className="text-xs font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
-            >
-              Ver ventas
+              <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#1E40AF]" />
             </button>
-          </div>
+          </section>
 
-          {pendingOrders.length === 0 ? (
-            <p className="px-5 py-8 text-center text-xs text-slate-500">
-              No hay pedidos pendientes por atender en este momento.
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {pendingOrders.map((order) => (
-                <li
-                  key={order.id}
-                  className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50/60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-slate-900">
-                        {order.code}
-                      </span>
-                      <span className="text-xs text-slate-500">· {order.channel}</span>
-                    </div>
-                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
-                      {order.customer}
+          {/* Quick Dashboard Previews: Pending Orders & Low Stock */}
+          <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            <div className="rounded-xl border border-slate-200 bg-white xl:col-span-7">
+              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <ClipboardList className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Pedidos por atender ({pendingOrders.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Órdenes pendientes o en preparación que requieren seguimiento
                     </p>
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-0.5">
-                    <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                      {formatCurrency(order.total)}
-                    </span>
-                    <StatusText label={order.status} tone={getStatusTone(order.status)} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-5 py-3">
-            <span className="text-xs text-slate-500">
-              ¿Necesitas el detalle completo con gráficos?
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#1E40AF] hover:underline"
-            >
-              <span>Ir al Dashboard</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white xl:col-span-5">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Atención de stock
-              </h2>
-              <p className="text-xs text-slate-500">
-                Obras con stock bajo o agotadas
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenInventoryFilter('Stock crítico')}
-              className="text-xs font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
-            >
-              Ver todas
-            </button>
-          </div>
-
-          {lowStockBooks.length === 0 ? (
-            <p className="px-5 py-8 text-center text-xs text-slate-500">
-              Todas las obras en inventario tienen existencias sobre el mínimo.
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {lowStockBooks.slice(0, 5).map((book) => (
-                <li
-                  key={book.id}
-                  className="flex items-center justify-between gap-3 px-5 py-3"
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('ventas')}
+                  className="text-xs font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <BookCover
-                      title={book.title}
-                      author={book.author}
-                      coverUrl={book.coverUrl}
-                      spineColor={book.spineColor}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-900">
-                        {book.title}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">{book.author}</p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end">
-                    <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                      {book.stock} u.
-                    </span>
-                    <StatusText label={book.status} tone={getStatusTone(book.status)} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
+                  Ver ventas
+                </button>
+              </div>
+
+              {pendingOrders.length === 0 ? (
+                <p className="px-5 py-8 text-center text-xs text-slate-500">
+                  No hay pedidos pendientes por atender en este momento.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {pendingOrders.map((order) => (
+                    <li
+                      key={order.id}
+                      className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-slate-50/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-slate-900">
+                            {order.code}
+                          </span>
+                          <span className="text-xs text-slate-500">· {order.channel}</span>
+                        </div>
+                        <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
+                          {order.customer}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-0.5">
+                        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(order.total)}
+                        </span>
+                        <StatusText label={order.status} tone={getStatusTone(order.status)} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-5 py-3">
+                <span className="text-xs text-slate-500">
+                  ¿Necesitas el detalle completo con gráficos?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('dashboard')}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#1E40AF] hover:underline"
+                >
+                  <span>Ir al Dashboard</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white xl:col-span-5">
+              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Atención de stock
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Obras con stock bajo o agotadas
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenInventoryFilter('Stock crítico')}
+                  className="text-xs font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
+                >
+                  Ver todas
+                </button>
+              </div>
+
+              {lowStockBooks.length === 0 ? (
+                <p className="px-5 py-8 text-center text-xs text-slate-500">
+                  Todas las obras en inventario tienen existencias sobre el mínimo.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {lowStockBooks.slice(0, 5).map((book) => (
+                    <li
+                      key={book.id}
+                      className="flex items-center justify-between gap-3 px-5 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <BookCover
+                          title={book.title}
+                          author={book.author}
+                          coverUrl={book.coverUrl}
+                          spineColor={book.spineColor}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-slate-900">
+                            {book.title}
+                          </p>
+                          <p className="truncate text-xs text-slate-500">{book.author}</p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end">
+                        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {book.stock} u.
+                        </span>
+                        <StatusText label={book.status} tone={getStatusTone(book.status)} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </>
+      )}
 
       {/* Quick Register New Book Slide-Over with Online Metadata & Cover Preview/Search */}
       <SlideOverForm

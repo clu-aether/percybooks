@@ -50,7 +50,7 @@ export function getStatusTone(status: string): StatusTone {
   ) {
     return 'warning';
   }
-  if (s.includes('agotado') || s.includes('vencid') || s.includes('anulado')) {
+  if (s.includes('agotado') || s.includes('vencid') || s.includes('anulad')) {
     return 'danger';
   }
   if (s.includes('tránsito') || s.includes('ruta') || s.includes('enviada') || s.includes('transferencia')) {

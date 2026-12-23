@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
-import { NAV_ITEMS } from './config/navigation';
+import { NAV_ITEMS, ROLES } from './config/navigation';
 import {
   DEMO_BOOKS,
   DEMO_CUSTOMERS,
@@ -65,10 +65,16 @@ export default function App() {
 
   const handleGoBack = () => {
     setNavHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const previous = prev[prev.length - 1];
-      setActiveModule(previous);
-      return prev.slice(0, -1);
+      const next = [...prev];
+      while (next.length > 0) {
+        const candidate = next.pop()!;
+        const navItem = NAV_ITEMS.find((item) => item.id === candidate);
+        if (navItem && navItem.allowedRoles.includes(activeRole)) {
+          setActiveModule(candidate);
+          return next;
+        }
+      }
+      return [];
     });
   };
 
@@ -79,9 +85,15 @@ export default function App() {
 
   const handleRoleChange = (nextRole: UserRole) => {
     setActiveRole(nextRole);
+    setNavHistory((prev) =>
+      prev.filter((mod) => {
+        const navItem = NAV_ITEMS.find((item) => item.id === mod);
+        return Boolean(navItem && navItem.allowedRoles.includes(nextRole));
+      })
+    );
     const currentNav = NAV_ITEMS.find((item) => item.id === activeModule);
     if (currentNav && !currentNav.allowedRoles.includes(nextRole)) {
-      navigateTo('inicio');
+      setActiveModule('inicio');
     }
   };
 
@@ -104,7 +116,13 @@ export default function App() {
   };
 
   const handleAddBook = (newBook: Book) => {
+    if (activeRole === 'ventas') return;
     setBooks((prev) => [newBook, ...prev]);
+  };
+
+  const handleBooksChange: React.Dispatch<React.SetStateAction<Book[]>> = (updater) => {
+    if (activeRole === 'ventas') return;
+    setBooks(updater);
   };
 
   const handleRegisterSale = ({
@@ -153,11 +171,13 @@ export default function App() {
 
     const nextSeq = 416 + salesOrders.length;
     const orderCode = `PED-2026-0${nextSeq}`;
+    const now = new Date();
     const today = new Intl.DateTimeFormat('es-PE', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
-    }).format(new Date());
+    }).format(now);
+    const saleDateIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     const newOrder: SalesOrder = {
       id: `so-local-${Date.now()}`,
@@ -170,9 +190,11 @@ export default function App() {
       bookTitle: target.title,
       unitPrice: target.price,
       date: today,
+      saleDateIso,
+      seller: ROLES[activeRole].userName,
       itemsCount: quantity,
       total: Number((quantity * target.price).toFixed(2)),
-      status,
+      status: status === 'Anulada' ? 'Entregado' : status,
       notes,
     };
 
@@ -188,6 +210,12 @@ export default function App() {
     const existing = salesOrders.find((o) => o.id === updated.id);
     if (!existing) {
       return { ok: false, error: 'La venta ya no existe.' };
+    }
+    if (existing.status === 'Anulada') {
+      return { ok: false, error: 'No se puede editar una venta que ya fue anulada.' };
+    }
+    if (updated.status === 'Anulada') {
+      return { ok: false, error: 'Para anular una venta usa la opción "Anular venta".' };
     }
 
     const oldBookId = existing.bookId;
@@ -274,9 +302,24 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleDeleteSale = (id: string): { restoredUnits?: number; bookTitle?: string } => {
+  const handleCancelSale = (
+    id: string,
+    reason: string
+  ): { ok: boolean; error?: string; restoredUnits?: number; bookTitle?: string } => {
+    if (activeRole === 'ventas') {
+      return { ok: false, error: 'El rol Ventas no tiene permiso para anular ventas.' };
+    }
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      return { ok: false, error: 'Debes indicar el motivo de la anulación.' };
+    }
     const existing = salesOrders.find((o) => o.id === id);
-    if (!existing) return {};
+    if (!existing) {
+      return { ok: false, error: 'La venta seleccionada no existe.' };
+    }
+    if (existing.status === 'Anulada') {
+      return { ok: false, error: 'Esta venta ya fue anulada previamente.' };
+    }
 
     let restoredUnits: number | undefined;
     let bookTitle: string | undefined;
@@ -302,8 +345,27 @@ export default function App() {
       }
     }
 
-    setSalesOrders((prev) => prev.filter((o) => o.id !== id));
-    return { restoredUnits, bookTitle };
+    const cancelledAt = new Intl.DateTimeFormat('es-PE', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date());
+
+    setSalesOrders((prev) =>
+      prev.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              status: 'Anulada',
+              cancellationReason: trimmedReason,
+              cancelledAt,
+            }
+          : o
+      )
+    );
+    return { ok: true, restoredUnits, bookTitle };
   };
 
   const handleAddCustomer = (customer: Customer) => {
@@ -335,6 +397,7 @@ export default function App() {
       case 'inicio':
         return (
           <InicioView
+            activeRole={activeRole}
             books={books}
             salesOrders={salesOrders}
             onNavigate={navigateTo}
@@ -355,8 +418,9 @@ export default function App() {
       case 'catalogo':
         return (
           <CatalogoView
+            activeRole={activeRole}
             books={books}
-            onBooksChange={setBooks}
+            onBooksChange={handleBooksChange}
             filterPreset={inventoryFilterPreset}
           />
         );
@@ -373,12 +437,13 @@ export default function App() {
       case 'ventas':
         return (
           <VentasView
+            activeRole={activeRole}
             books={books}
             salesOrders={salesOrders}
             onRegisterSale={handleRegisterSale}
             onAddManualSale={handleAddManualSale}
             onUpdateSale={handleUpdateSale}
-            onDeleteSale={handleDeleteSale}
+            onCancelSale={handleCancelSale}
           />
         );
       case 'clientes':
@@ -409,6 +474,7 @@ export default function App() {
       default:
         return (
           <InicioView
+            activeRole={activeRole}
             books={books}
             salesOrders={salesOrders}
             onNavigate={navigateTo}

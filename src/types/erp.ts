@@ -184,8 +184,12 @@ export interface SalesOrder {
   date: string;
   itemsCount: number;
   total: number;
-  status: 'Entregado' | 'En preparación' | 'Pendiente' | 'Facturado';
+  status: 'Entregado' | 'En preparación' | 'Pendiente' | 'Facturado' | 'Anulada';
   notes?: string;
+  seller?: string;
+  saleDateIso?: string;
+  cancellationReason?: string;
+  cancelledAt?: string;
 }
 
 export interface CustomerPurchaseRecord {

@@ -14,7 +14,6 @@ import {
   BarChart3,
   Settings,
   X,
-  Lock,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
@@ -121,43 +120,28 @@ export function Sidebar({
           className="erp-scroll flex-1 overflow-y-auto px-3 py-4"
         >
           <ul className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.filter((item) => item.allowedRoles.includes(activeRole)).map((item) => {
               const Icon = MODULE_ICONS[item.id];
               const isActive = activeModule === item.id;
-              const isAllowed = item.allowedRoles.includes(activeRole);
 
               return (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={() => {
-                      if (!isAllowed) return;
                       onSelectModule(item.id);
                       onCloseMobile();
                     }}
-                    disabled={!isAllowed}
-                    title={
-                      !showLabels
-                        ? item.label
-                        : !isAllowed
-                          ? 'Acceso restringido para este rol'
-                          : undefined
-                    }
+                    title={!showLabels ? item.label : undefined}
                     className={`nav-generate-btn group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#89A2DF] ${
                       isActive
                         ? 'border-[#89A2DF]/30 bg-[#1E40AF]/30 text-white'
-                        : isAllowed
-                          ? 'text-slate-300 hover:text-white'
-                          : 'cursor-not-allowed text-slate-500/75'
+                        : 'text-slate-300 hover:text-white'
                     } ${!showLabels ? 'justify-center px-0' : ''}`}
                   >
                     <Icon
                       className={`nav-generate-icon h-4 w-4 shrink-0 ${
-                        isActive
-                          ? 'text-[#93B4F5]'
-                          : isAllowed
-                            ? 'text-slate-400'
-                            : 'text-slate-600'
+                        isActive ? 'text-[#93B4F5]' : 'text-slate-400'
                       }`}
                     />
                     {showLabels && (
@@ -165,19 +149,14 @@ export function Sidebar({
                         <span className="nav-generate-label min-w-0 flex-1 truncate text-left">
                           {item.label}
                         </span>
-                        {!isAllowed ? (
-                          <Lock
-                            className="h-3.5 w-3.5 shrink-0 text-slate-600"
-                            aria-label="Sin acceso"
-                          />
-                        ) : item.futureIntegration ? (
+                        {item.futureIntegration && (
                           <span className="shrink-0 text-[10px] font-normal text-slate-400">
                             Próx.
                           </span>
-                        ) : null}
+                        )}
                       </>
                     )}
-                    {isAllowed && <span aria-hidden="true" className="nav-generate-bar" />}
+                    <span aria-hidden="true" className="nav-generate-bar" />
                   </button>
                 </li>
               );

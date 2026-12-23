@@ -32,6 +32,7 @@ import type {
   MangaDemography,
   MangaEditionType,
   MangaSeriesStatus,
+  UserRole,
 } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
@@ -227,12 +228,21 @@ const EMPTY_FORM: BookFormState = {
 };
 
 export interface CatalogoViewProps {
+  activeRole: UserRole;
   books: Book[];
   onBooksChange: React.Dispatch<React.SetStateAction<Book[]>>;
   filterPreset?: { tab: string; token: number } | null;
 }
 
-export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: CatalogoViewProps) {
+export function CatalogoView({
+  activeRole,
+  books,
+  onBooksChange: setBooks,
+  filterPreset,
+}: CatalogoViewProps) {
+  const canEditInventory = activeRole !== 'ventas';
+  const canViewCosts = activeRole !== 'ventas';
+
   // Catalog state
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Todos');
@@ -245,6 +255,16 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
       setSearch('');
     }
   }, [filterPreset?.token, filterPreset?.tab]);
+
+  // Close edit/bulk drawers immediately if role switches to read-only ventas
+  useEffect(() => {
+    if (!canEditInventory) {
+      setDrawerOpen(false);
+      setBulkOpen(false);
+      setEditingBookId(null);
+      setConfirmDelete(false);
+    }
+  }, [canEditInventory]);
 
   // Click detail modal state
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
@@ -288,6 +308,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
   }, [selectedBook]);
 
   const handleToggleHideBook = (book: Book) => {
+    if (!canEditInventory) return;
     const nextHidden = !book.hidden;
     setBooks((prev) =>
       prev.map((b) => (b.id === book.id ? { ...b, hidden: nextHidden } : b))
@@ -301,6 +322,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
   };
 
   const handleDeleteBook = (book: Book) => {
+    if (!canEditInventory) return;
     setBooks((prev) => prev.filter((b) => b.id !== book.id));
     setSelectedBook(null);
     setConfirmDelete(false);
@@ -324,6 +346,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
   };
 
   const openCreateDrawer = () => {
+    if (!canEditInventory) return;
     setSelectedBook(null);
     setEditingBookId(null);
     setForm(EMPTY_FORM);
@@ -332,6 +355,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
   };
 
   const openEditDrawer = (book: Book) => {
+    if (!canEditInventory) return;
     setSelectedBook(null);
     setEditingBookId(book.id);
     setForm({
@@ -507,6 +531,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
 
   const handleSaveBook = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditInventory) return;
     if (!form.title.trim() || !form.isbn.trim()) return;
 
     const stockNum = Math.max(0, Number(form.stock) || 0);
@@ -623,7 +648,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
   };
 
   const handleConfirmBulkImport = () => {
-    if (bulkPreview.length === 0) return;
+    if (!canEditInventory || bulkPreview.length === 0) return;
     setBooks((prev) => [...bulkPreview, ...prev]);
     const importedCount = bulkPreview.length;
     setBulkOpen(false);
@@ -760,14 +785,20 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
       header: 'Autor',
       render: (row) => <span className="text-sm text-slate-700">{row.author}</span>,
     },
-    {
-      key: 'cost',
-      header: 'Compra',
-      align: 'right',
-      render: (row) => (
-        <span className="font-mono text-sm font-medium text-slate-700">{formatCurrency(row.cost)}</span>
-      ),
-    },
+    ...(canViewCosts
+      ? [
+          {
+            key: 'cost',
+            header: 'Compra',
+            align: 'right' as const,
+            render: (row: Book) => (
+              <span className="font-mono text-sm font-medium text-slate-700">
+                {formatCurrency(row.cost)}
+              </span>
+            ),
+          },
+        ]
+      : []),
     {
       key: 'price',
       header: 'Venta',
@@ -802,29 +833,35 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
       <PageHeader
         meta="PercyBooks"
         title="Inventario"
-        description="Haz clic en la portada de cada libro para ver su ficha completa, editar, ocultar o eliminar."
+        description={
+          canEditInventory
+            ? 'Haz clic en la portada de cada libro para ver su ficha completa, editar, ocultar o eliminar.'
+            : 'Consulta el catálogo, precios de venta y stock disponible. Solo lectura para el perfil Ventas.'
+        }
         actions={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                resetBulkState();
-                setBulkOpen(true);
-              }}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Upload className="h-4 w-4 text-[#1E40AF]" aria-hidden="true" />
-              <span>Carga masiva</span>
-            </button>
-            <button
-              type="button"
-              onClick={openCreateDrawer}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Nuevo libro</span>
-            </button>
-          </div>
+          canEditInventory ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  resetBulkState();
+                  setBulkOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="h-4 w-4 text-[#1E40AF]" aria-hidden="true" />
+                <span>Carga masiva</span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateDrawer}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Nuevo libro</span>
+              </button>
+            </div>
+          ) : undefined
         }
       />
 
@@ -950,13 +987,15 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
               })()}
 
               <div className="mt-auto grid grid-cols-2 gap-x-2 gap-y-2 border-t border-slate-100 pt-2.5">
-                <div>
-                  <p className="text-[11px] text-slate-500">Compra</p>
-                  <p className="mt-0.5 text-sm font-medium text-slate-700 tabular-nums">
-                    {formatCurrency(book.cost)}
-                  </p>
-                </div>
-                <div className="text-right">
+                {canViewCosts && (
+                  <div>
+                    <p className="text-[11px] text-slate-500">Compra</p>
+                    <p className="mt-0.5 text-sm font-medium text-slate-700 tabular-nums">
+                      {formatCurrency(book.cost)}
+                    </p>
+                  </div>
+                )}
+                <div className={canViewCosts ? 'text-right' : 'col-span-2'}>
                   <p className="text-[11px] text-slate-500">Venta</p>
                   <p className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">
                     {formatCurrency(book.price)}
@@ -1029,12 +1068,14 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
                   coverUrl={selectedBook.coverUrl}
                   spineColor={selectedBook.spineColor}
                   size="xl"
-                  hoverLabel="Cambiar portada"
-                  onEdit={() => openEditDrawer(selectedBook)}
+                  hoverLabel={canEditInventory ? 'Cambiar portada' : undefined}
+                  onEdit={canEditInventory ? () => openEditDrawer(selectedBook) : undefined}
                 />
-                <p className="mt-2.5 text-center text-[11px] text-slate-500">
-                  Coloca el cursor sobre la portada para cambiarla
-                </p>
+                {canEditInventory && (
+                  <p className="mt-2.5 text-center text-[11px] text-slate-500">
+                    Coloca el cursor sobre la portada para cambiarla
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col justify-between space-y-5 sm:col-span-8">
@@ -1064,12 +1105,14 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
                       {selectedBook.publisher}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-xs text-slate-500">Precio de compra</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                      {formatCurrency(selectedBook.cost)}
-                    </p>
-                  </div>
+                  {canViewCosts && (
+                    <div>
+                      <p className="text-xs text-slate-500">Precio de compra</p>
+                      <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                        {formatCurrency(selectedBook.cost)}
+                      </p>
+                    </div>
+                  )}
                   <div>
                     <p className="text-xs text-slate-500">Precio de venta</p>
                     <p className="mt-0.5 font-mono text-sm font-semibold text-slate-900 tabular-nums">
@@ -1261,7 +1304,7 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
                   </span>
                 </div>
 
-                {confirmDelete ? (
+                {confirmDelete && canEditInventory ? (
                   <div className="flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50/80 p-3.5 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs font-medium text-red-800">
                       ¿Eliminar «{selectedBook.title}» definitivamente del catálogo?
@@ -1286,26 +1329,30 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleHideBook(selectedBook)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        {selectedBook.hidden ? (
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        <span>{selectedBook.hidden ? 'Mostrar libro' : 'Ocultar libro'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Eliminar libro</span>
-                      </button>
+                      {canEditInventory && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleHideBook(selectedBook)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            {selectedBook.hidden ? (
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>{selectedBook.hidden ? 'Mostrar libro' : 'Ocultar libro'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(true)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Eliminar libro</span>
+                          </button>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1329,14 +1376,16 @@ export function CatalogoView({ books, onBooksChange: setBooks, filterPreset }: C
                         <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Ficha</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditDrawer(selectedBook)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1E3A8A]"
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Editar</span>
-                      </button>
+                      {canEditInventory && (
+                        <button
+                          type="button"
+                          onClick={() => openEditDrawer(selectedBook)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1E3A8A]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Editar</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

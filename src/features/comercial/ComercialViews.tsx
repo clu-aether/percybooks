@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   AlertCircle,
+  Ban,
   CheckCircle2,
   Pencil,
   Plus,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { DEMO_SUPPLIERS } from '../../data/demoData';
 import { formatCurrency, formatNumber } from '../../lib/formatters';
-import type { Book, Customer, PurchaseOrder, SalesOrder } from '../../types/erp';
+import type { Book, Customer, PurchaseOrder, SalesOrder, UserRole } from '../../types/erp';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { FilterBar } from '../../components/ui/FilterBar';
@@ -138,6 +139,124 @@ function DeleteConfirmDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function CancelSaleDialog({
+  open,
+  sale,
+  linkedBookTitle,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  sale: SalesOrder | null;
+  linkedBookTitle?: string;
+  onCancel: () => void;
+  onConfirm: (reason: string) => { ok: boolean; error?: string };
+}) {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setReason('');
+      setError('');
+      return;
+    }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onCancel]);
+
+  if (!open || !sale) return null;
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      setError('Escribe el motivo de la anulación para conservar el registro.');
+      return;
+    }
+    const result = onConfirm(trimmed);
+    if (!result.ok) {
+      setError(result.error ?? 'No se pudo anular la venta.');
+      return;
+    }
+    setReason('');
+    setError('');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      onClick={onCancel}
+    >
+      <form
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Anular venta"
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
+            <Ban className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold text-slate-900">¿Anular esta venta?</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              {linkedBookTitle
+                ? `La venta ${sale.code} (${formatCurrency(sale.total)}) quedará registrada como "Anulada" y se devolverán ${sale.itemsCount} u. al stock de "${linkedBookTitle}".`
+                : `La venta ${sale.code} de ${sale.customer} (${formatCurrency(sale.total)}) se conservará en el historial con estado "Anulada".`}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <label
+            htmlFor="cancel-sale-reason"
+            className="mb-1.5 block text-xs font-medium text-slate-700"
+          >
+            Motivo de anulación *
+          </label>
+          <textarea
+            id="cancel-sale-reason"
+            rows={3}
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value);
+              if (error) setError('');
+            }}
+            placeholder="Ej. Error en el monto cobrado, cliente solicitó devolución, venta duplicada..."
+            className="w-full rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+            autoFocus
+          />
+          {error && (
+            <p className="mt-1.5 text-xs font-medium text-red-600">{error}</p>
+          )}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+          >
+            Anular venta
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -912,6 +1031,7 @@ export function ComprasView({
  * VENTAS
  * ==========================================================================*/
 export interface VentasViewProps {
+  activeRole: UserRole;
   books: Book[];
   salesOrders: SalesOrder[];
   onRegisterSale: (payload: {
@@ -926,7 +1046,10 @@ export interface VentasViewProps {
   }) => { ok: boolean; error?: string; orderCode?: string; remainingStock?: number };
   onAddManualSale: (order: SalesOrder) => void;
   onUpdateSale: (order: SalesOrder) => { ok: boolean; error?: string };
-  onDeleteSale: (id: string) => { restoredUnits?: number; bookTitle?: string };
+  onCancelSale: (
+    id: string,
+    reason: string
+  ) => { ok: boolean; error?: string; restoredUnits?: number; bookTitle?: string };
 }
 
 interface SaleFormState {
@@ -943,19 +1066,21 @@ interface SaleFormState {
 }
 
 export function VentasView({
+  activeRole,
   books,
   salesOrders,
   onRegisterSale,
   onAddManualSale,
   onUpdateSale,
-  onDeleteSale,
+  onCancelSale,
 }: VentasViewProps) {
+  const canCancelSales = activeRole !== 'ventas';
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('Todos');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingSale, setEditingSale] = useState<SalesOrder | null>(null);
   const [selectedSale, setSelectedSale] = useState<SalesOrder | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<SalesOrder | null>(null);
+  const [pendingCancel, setPendingCancel] = useState<SalesOrder | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [formError, setFormError] = useState('');
 
@@ -1035,6 +1160,7 @@ export function VentasView({
   };
 
   const openEdit = (sale: SalesOrder) => {
+    if (sale.status === 'Anulada') return;
     setSelectedSale(null);
     setEditingSale(sale);
     setFormError('');
@@ -1137,37 +1263,50 @@ export function VentasView({
     setDrawerOpen(false);
   };
 
-  const confirmDelete = () => {
-    if (!pendingDelete) return;
-    const res = onDeleteSale(pendingDelete.id);
-    if (selectedSale?.id === pendingDelete.id) setSelectedSale(null);
+  const confirmCancelSale = (reason: string): { ok: boolean; error?: string } => {
+    if (!pendingCancel) return { ok: false, error: 'No hay venta seleccionada.' };
+    if (!canCancelSales) {
+      return { ok: false, error: 'El rol Ventas no tiene permiso para anular ventas.' };
+    }
+    const res = onCancelSale(pendingCancel.id, reason);
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? 'No se pudo anular la venta.' };
+    }
+    if (selectedSale?.id === pendingCancel.id) setSelectedSale(null);
     const stockNote =
       res.restoredUnits && res.bookTitle
         ? ` Se devolvieron ${res.restoredUnits} u. al stock de "${res.bookTitle}".`
         : '';
     setFeedback({
       type: 'success',
-      message: `Venta ${pendingDelete.code} eliminada.${stockNote}`,
+      message: `Venta ${pendingCancel.code} anulada y conservada en el historial.${stockNote}`,
     });
-    setPendingDelete(null);
+    setPendingCancel(null);
+    return { ok: true };
   };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return salesOrders.filter((o) => {
-      const mCh = channel === 'Todos' || o.channel === channel;
+      const mCh =
+        channel === 'Todos'
+          ? true
+          : channel === 'Anuladas'
+            ? o.status === 'Anulada'
+            : o.channel === channel;
       const mQ =
         !q ||
         o.code.toLowerCase().includes(q) ||
         o.customer.toLowerCase().includes(q) ||
         (o.bookTitle ?? '').toLowerCase().includes(q) ||
+        (o.cancellationReason ?? '').toLowerCase().includes(q) ||
         (o.dni ?? '').includes(q);
       return mCh && mQ;
     });
   }, [salesOrders, search, channel]);
 
   const columns: ColumnDef<SalesOrder>[] = [
-    { key: 'code', header: 'Pedido', render: (r) => <span className="font-mono text-xs font-medium text-slate-900">{r.code}</span> },
+    { key: 'code', header: 'Pedido', render: (r) => <span className={`font-mono text-xs font-medium ${r.status === 'Anulada' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>{r.code}</span> },
     {
       key: 'book',
       header: 'Obra',
@@ -1176,12 +1315,16 @@ export function VentasView({
         const unit = r.unitPrice ?? linked?.price;
         return (
           <div className="min-w-0 max-w-[220px]">
-            <div className="truncate font-semibold text-slate-900">
+            <div className={`truncate font-semibold ${r.status === 'Anulada' ? 'text-slate-500' : 'text-slate-900'}`}>
               {r.bookTitle || linked?.title || 'Sin obra asignada'}
             </div>
             <div className="truncate text-[11px] text-slate-500">
-              {unit != null ? `P. venta: ${formatCurrency(unit)}` : '—'}
-              {linked?.workType && linked.workType !== 'Novela'
+              {r.status === 'Anulada' && r.cancellationReason
+                ? `Motivo: ${r.cancellationReason}`
+                : unit != null
+                  ? `P. venta: ${formatCurrency(unit)}`
+                  : '—'}
+              {r.status !== 'Anulada' && linked?.workType && linked.workType !== 'Novela'
                 ? ` · ${
                     linked.workType === 'Manga'
                       ? ['Manga', linked.volumeNumber != null ? `Tomo ${linked.volumeNumber}` : undefined].filter(Boolean).join(' ')
@@ -1198,14 +1341,14 @@ export function VentasView({
       header: 'Cliente',
       render: (r) => (
         <div>
-          <div className="font-medium text-slate-900">{r.customer}</div>
+          <div className={`font-medium ${r.status === 'Anulada' ? 'text-slate-500' : 'text-slate-900'}`}>{r.customer}</div>
           {r.dni && <div className="font-mono text-[11px] text-slate-500">DNI {r.dni}</div>}
         </div>
       ),
     },
     { key: 'channel', header: 'Canal', render: (r) => <span className="text-slate-600">{r.channel}</span> },
     { key: 'items', header: 'Ejemp.', align: 'right', render: (r) => <span className="font-mono">{formatNumber(r.itemsCount)}</span> },
-    { key: 'total', header: 'Total', align: 'right', render: (r) => <span className="font-mono font-medium text-slate-900">{formatCurrency(r.total)}</span> },
+    { key: 'total', header: 'Total', align: 'right', render: (r) => <span className={`font-mono font-medium ${r.status === 'Anulada' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>{formatCurrency(r.total)}</span> },
     { key: 'status', header: 'Estado', render: (r) => <StatusText label={r.status} tone={getStatusTone(r.status)} /> },
     {
       key: 'actions',
@@ -1213,40 +1356,50 @@ export function VentasView({
       align: 'right',
       render: (r) => (
         <div className="inline-flex items-center justify-end gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openEdit(r);
-            }}
-            aria-label={`Editar venta ${r.code}`}
-            title="Editar venta"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF]"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPendingDelete(r);
-            }}
-            aria-label={`Eliminar venta ${r.code}`}
-            title="Eliminar venta"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {r.status !== 'Anulada' ? (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEdit(r);
+                }}
+                aria-label={`Editar venta ${r.code}`}
+                title="Editar venta"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#1E40AF]"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              {canCancelSales && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPendingCancel(r);
+                  }}
+                  aria-label={`Anular venta ${r.code}`}
+                  title="Anular venta"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                >
+                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="text-[11px] text-slate-400">Conservada</span>
+          )}
         </div>
       ),
     },
   ];
 
-  const todaySales = salesOrders.reduce((sum, o) => sum + o.total, 0);
-  const avgTicket = salesOrders.length > 0 ? todaySales / salesOrders.length : 0;
-  const prepCount = salesOrders.filter((o) => o.status === 'En preparación' || o.status === 'Pendiente').length;
-  const pendingDeleteBook = pendingDelete?.bookId
-    ? books.find((b) => b.id === pendingDelete.bookId)
+  const activeSales = salesOrders.filter((o) => o.status !== 'Anulada');
+  const voidedCount = salesOrders.length - activeSales.length;
+  const todaySales = activeSales.reduce((sum, o) => sum + o.total, 0);
+  const avgTicket = activeSales.length > 0 ? todaySales / activeSales.length : 0;
+  const prepCount = activeSales.filter((o) => o.status === 'En preparación' || o.status === 'Pendiente').length;
+  const pendingCancelBook = pendingCancel?.bookId
+    ? books.find((b) => b.id === pendingCancel.bookId)
     : undefined;
 
   return (
@@ -1254,7 +1407,11 @@ export function VentasView({
       <PageHeader
         meta="Comercialización"
         title="Ventas y pedidos"
-        description="Registra, edita o elimina ventas minoristas. Si eliminas una venta vinculada a un libro, el stock se restablece automáticamente."
+        description={
+          canCancelSales
+            ? 'Registra, edita o anula ventas minoristas conservando el historial y el motivo. Al anular, el stock se restablece automáticamente.'
+            : 'Registra y consulta ventas minoristas. Para anular una venta solicita autorización de Administración o Gerencia.'
+        }
         actions={
           <button
             type="button"
@@ -1270,7 +1427,15 @@ export function VentasView({
       <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label="Ventas listadas (demo)" value={formatCurrency(todaySales)} context={`${salesOrders.length} compras registradas`} />
+        <StatCard
+          label="Ventas vigentes (demo)"
+          value={formatCurrency(todaySales)}
+          context={
+            voidedCount > 0
+              ? `${activeSales.length} vigentes · ${voidedCount} anulada(s)`
+              : `${activeSales.length} ventas registradas`
+          }
+        />
         <StatCard label="Ticket promedio" value={formatCurrency(avgTicket)} context="Clientes minoristas" />
         <StatCard label="Pedidos por atender" value={String(prepCount)} context="Pendientes y en preparación" />
       </div>
@@ -1278,12 +1443,16 @@ export function VentasView({
       <FilterBar
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por pedido, nombre o DNI..."
+        searchPlaceholder="Buscar por pedido, nombre, obra o DNI..."
         tabs={[
           { value: 'Todos', label: 'Todos' },
           { value: 'Tienda física', label: 'Tienda física' },
           { value: 'WhatsApp', label: 'WhatsApp' },
           { value: 'Web', label: 'Web' },
+          {
+            value: 'Anuladas',
+            label: voidedCount > 0 ? `Anuladas (${voidedCount})` : 'Anuladas',
+          },
         ]}
         activeTab={channel}
         onTabChange={setChannel}
@@ -1293,7 +1462,11 @@ export function VentasView({
         columns={columns}
         rows={filtered}
         onRowClick={(row) => setSelectedSale(row)}
-        footerSummary="Haz clic en una venta para ver detalles, editarla o eliminarla en caso de error (demo)."
+        footerSummary={
+          canCancelSales
+            ? 'Haz clic en una venta para ver detalles, editarla o anularla dejando registrado el motivo.'
+            : 'Haz clic en una venta para ver sus detalles o editar una venta vigente.'
+        }
       />
 
       {/* Sale Detail Modal */}
@@ -1391,6 +1564,19 @@ export function VentasView({
                   </div>
                 );
               })()}
+              {selectedSale.status === 'Anulada' && (
+                <div className="rounded-lg border border-red-200 bg-red-50/70 p-3 text-xs text-red-900">
+                  <p className="font-semibold">Venta anulada</p>
+                  <p className="mt-1">
+                    <strong>Motivo:</strong> {selectedSale.cancellationReason || 'No especificado'}
+                  </p>
+                  {selectedSale.cancelledAt && (
+                    <p className="mt-0.5 text-[11px] text-red-700">
+                      Registrada el {selectedSale.cancelledAt}
+                    </p>
+                  )}
+                </div>
+              )}
               {selectedSale.notes && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
                   <p className="font-semibold text-slate-900">Notas</p>
@@ -1399,23 +1585,29 @@ export function VentasView({
               )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-6 py-3.5">
-              <button
-                type="button"
-                onClick={() => setPendingDelete(selectedSale)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Eliminar venta</span>
-              </button>
+              <div>
+                {canCancelSales && selectedSale.status !== 'Anulada' && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingCancel(selectedSale)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Anular venta</span>
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openEdit(selectedSale)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A]"
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Editar venta</span>
-                </button>
+                {selectedSale.status !== 'Anulada' && (
+                  <button
+                    type="button"
+                    onClick={() => openEdit(selectedSale)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Editar venta</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedSale(null)}
@@ -1667,18 +1859,12 @@ export function VentasView({
         </form>
       </SlideOverForm>
 
-      <DeleteConfirmDialog
-        open={Boolean(pendingDelete)}
-        title="¿Eliminar esta venta?"
-        description={
-          pendingDelete
-            ? pendingDeleteBook
-              ? `Se eliminará la venta ${pendingDelete.code} de ${pendingDelete.customer} (${formatCurrency(pendingDelete.total)}) y se devolverán ${pendingDelete.itemsCount} u. al stock de "${pendingDeleteBook.title}".`
-              : `Se eliminará la venta ${pendingDelete.code} de ${pendingDelete.customer} por ${formatCurrency(pendingDelete.total)}. Esta acción sirve para corregir ventas registradas por error.`
-            : ''
-        }
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={confirmDelete}
+      <CancelSaleDialog
+        open={Boolean(pendingCancel)}
+        sale={pendingCancel}
+        linkedBookTitle={pendingCancelBook?.title}
+        onCancel={() => setPendingCancel(null)}
+        onConfirm={confirmCancelSale}
       />
     </div>
   );
